@@ -5,7 +5,7 @@ export const mapPalette = {
   rust: '#e8794f',
   selected: '#7dd3fc',
   folder: '#7aa2c8',
-  folderEdge: '#405b78',
-  importEdge: '#526d90',
-  focusedEdge: '#8cd8ff',
+  folderEdge: '#e6a23c',
+  importEdge: '#38bdf8',
+  reExportEdge: '#a78bfa',
 } as const;

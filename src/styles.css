@@ -236,6 +236,28 @@ summary:focus-visible {
   display: none;
 }
 
+.code-graph-canvas.is-overview-map .code-folder-node {
+  width: 38px;
+  min-height: 38px;
+  justify-content: center;
+  padding: 0;
+  border-color: transparent;
+  border-radius: 50%;
+  background: transparent;
+  box-shadow: none;
+}
+
+.code-graph-canvas.is-overview-map .code-folder-node__label {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.code-graph-canvas.is-overview-map .code-folder-node__label strong,
+.code-graph-canvas.is-overview-map .code-folder-node__label small {
+  display: none;
+}
+
 .code-graph-canvas.is-overview-map .react-flow__node.is-focus-related .code-node__label {
   position: absolute;
   top: 50%;

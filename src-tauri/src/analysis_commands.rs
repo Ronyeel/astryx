@@ -202,6 +202,7 @@ pub async fn get_analysis_graph(
     focus_path: Option<String>,
     folder_path: Option<String>,
     node_limit: Option<usize>,
+    focus_depth: Option<usize>,
 ) -> Result<analysis_store::AnalysisGraphSnapshot, CommandError> {
     if let Some(folder_path) = folder_path.as_deref() {
         safe_source_path(folder_path)?;
@@ -213,6 +214,7 @@ pub async fn get_analysis_graph(
         focus_path.as_deref(),
         folder_path.as_deref(),
         node_limit.unwrap_or(10_000),
+        focus_depth.unwrap_or(1),
     )
     .await?
     .ok_or_else(CommandError::analysis_not_found)

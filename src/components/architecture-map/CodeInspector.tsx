@@ -1,5 +1,6 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { AnalysisGraph, AnalysisGraphNode, AnalysisSource } from '@/lib/analysis';
+import { dependencyRelationId } from './graph-model';
 import { ChevronIcon } from './Icons';
 import { highlightCodeLines } from './syntax-highlight';
 
@@ -150,6 +151,10 @@ export function RelationshipList({
   selectedRelation: string | null;
   onSelect: (edge: AnalysisGraph['edges'][number]) => void;
 }) {
+  const [visibleCount, setVisibleCount] = useState(40);
+  useEffect(() => setVisibleCount(40), [edges]);
+  const visibleEdges = useMemo(() => edges.slice(0, visibleCount), [edges, visibleCount]);
+
   return (
     <div className="mt-4 border-t border-border pt-3">
       <h5 className="text-xs font-medium text-muted-foreground">
@@ -157,9 +162,9 @@ export function RelationshipList({
       </h5>
       {edges.length > 0 ? (
         <ul className="mt-2 max-h-32 space-y-1 overflow-auto">
-          {edges.map((edge) => {
+          {visibleEdges.map((edge) => {
             const path = edge[pathKey];
-            const relationId = `${edge.fromPath}->${edge.toPath}`;
+            const relationId = dependencyRelationId(edge);
             const isSelected = relationId === selectedRelation;
             return (
               <li key={`${path}:${edge.line}`}>
@@ -179,6 +184,15 @@ export function RelationshipList({
         </ul>
       ) : (
         <p className="mt-2 text-xs leading-5 text-muted-foreground">{emptyText}</p>
+      )}
+      {edges.length > visibleEdges.length && (
+        <button
+          className="mt-2 rounded px-1.5 py-1 text-xs text-muted-foreground hover:bg-background hover:text-foreground"
+          type="button"
+          onClick={() => setVisibleCount((count) => Math.min(count + 40, edges.length))}
+        >
+          Show more ({visibleEdges.length} of {edges.length})
+        </button>
       )}
     </div>
   );

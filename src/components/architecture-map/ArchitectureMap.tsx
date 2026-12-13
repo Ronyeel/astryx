@@ -30,7 +30,13 @@ import {
   type ScannedFile,
 } from '@/lib/analysis';
 import { CodeInspector, MapCount, RelationshipList, formatBytes } from './CodeInspector';
-import { buildContainmentEdges, fileNodeId, groupFiles, layoutNodes } from './graph-model';
+import {
+  buildContainmentEdges,
+  dependencyRelationId,
+  fileNodeId,
+  groupFiles,
+  layoutNodes,
+} from './graph-model';
 import { nodeTypes } from './GraphNodes';
 import { ChevronIcon, SearchIcon } from './Icons';
 import { mapPalette } from './palette';
@@ -74,8 +80,11 @@ export default function ArchitectureMap({
     () => new Set(['typescript', 'javascript']),
   );
   const [showImports, setShowImports] = useState(true);
+  const [showReExports, setShowReExports] = useState(true);
   const [showContains, setShowContains] = useState(true);
+  const [showFiles, setShowFiles] = useState(true);
   const [showFolders, setShowFolders] = useState(true);
+  const [focusDepth, setFocusDepth] = useState(1);
   const [source, setSource] = useState<AnalysisSource | null>(null);
   const [sourceLoading, setSourceLoading] = useState(false);
   const [sourceError, setSourceError] = useState<string | null>(null);
@@ -299,6 +308,9 @@ export default function ArchitectureMap({
           .map((file) => file.relativePath),
       );
     }
+    if (focusedPath) {
+      return new Set((activeGraph?.nodes ?? []).map((file) => file.relativePath));
+    }
     const focusPath = focusedPath ?? overviewHighlightPath;
     if (!focusPath) return null;
     const paths = new Set([focusPath]);
@@ -332,87 +344,103 @@ export default function ArchitectureMap({
     }
     return folders;
   }, [focusedPaths]);
+  // Node positions are stable while selection and relation highlighting change.
+  // Keep layout out of those frequent updates so React Flow only receives new
+  // visual state instead of recalculating the constellation on every click.
+  const layout = useMemo(
+    () =>
+      layoutNodes(
+        filteredFiles,
+        showFolders && !overviewHighlightPath,
+        focusedPath,
+        selectedFolder,
+      ),
+    [filteredFiles, focusedPath, overviewHighlightPath, selectedFolder, showFolders],
+  );
   const nodes = useMemo(() => {
     const focusedFolderPaths = focusedFolders ?? new Set<string>();
-    const highlightedPaths = highlightedRelation?.split('->') ?? [];
-    return layoutNodes(
-      filteredFiles,
-      showFolders && !overviewHighlightPath,
-      focusedPath,
-      selectedFolder,
-    ).map((node) => {
-      const filePath = node.data.kind === 'file' ? node.data.file.relativePath : null;
-      const isFocused =
-        node.data.kind === 'file'
-          ? (focusedPaths?.has(node.data.file.relativePath) ?? false)
-          : focusedFolderPaths.has(node.data.path);
-      const isSelected =
-        node.data.kind === 'file'
-          ? node.data.file.relativePath === (focusedPath ?? overviewHighlightPath)
-          : node.data.path === selectedFolder;
-      const isHighlightedEndpoint = filePath !== null && highlightedPaths.includes(filePath);
-      const showOverviewLabel = Boolean(
-        overviewHighlightPath &&
-        filePath &&
-        (highlightedRelation ? isHighlightedEndpoint : isFocused),
-      );
-      const displayNode =
-        node.data.kind === 'folder'
-          ? node.data.path === selectedFolder && folderGraph
-            ? { ...node, data: { ...node.data, fileCount: folderGraph.totalNodes } }
-            : node
-          : {
-              ...node,
-              data: {
-                ...node.data,
-                compact: !focusedPath && !selectedFolder && !showOverviewLabel,
-              },
-            };
-      const isOverviewRelated = highlightedRelation ? isHighlightedEndpoint : isFocused;
-      return {
-        ...displayNode,
-        selected: isSelected,
-        zIndex: isSelected ? 100 : 10,
-        style: highlightedRelation
-          ? {
-              opacity: isHighlightedEndpoint ? 1 : 0.16,
-              transition: 'opacity 160ms ease',
-            }
-          : overviewHighlightPath
+    const highlightedEdge = activeGraph?.edges.find(
+      (edge) => dependencyRelationId(edge) === highlightedRelation,
+    );
+    const highlightedPaths = highlightedEdge
+      ? [highlightedEdge.fromPath, highlightedEdge.toPath]
+      : [];
+    return layout
+      .filter((node) => (node.data.kind === 'file' ? showFiles : true))
+      .map((node) => {
+        const filePath = node.data.kind === 'file' ? node.data.file.relativePath : null;
+        const isFocused =
+          node.data.kind === 'file'
+            ? (focusedPaths?.has(node.data.file.relativePath) ?? false)
+            : focusedFolderPaths.has(node.data.path);
+        const isSelected =
+          node.data.kind === 'file'
+            ? node.data.file.relativePath === (focusedPath ?? overviewHighlightPath)
+            : node.data.path === selectedFolder;
+        const isHighlightedEndpoint = filePath !== null && highlightedPaths.includes(filePath);
+        const showOverviewLabel = Boolean(
+          overviewHighlightPath &&
+          filePath &&
+          (highlightedRelation ? isHighlightedEndpoint : isFocused),
+        );
+        const displayNode =
+          node.data.kind === 'folder'
+            ? node.data.path === selectedFolder && folderGraph
+              ? { ...node, data: { ...node.data, fileCount: folderGraph.totalNodes } }
+              : node
+            : {
+                ...node,
+                data: {
+                  ...node.data,
+                  compact: !focusedPath && !selectedFolder && !showOverviewLabel,
+                },
+              };
+        const isOverviewRelated = highlightedRelation ? isHighlightedEndpoint : isFocused;
+        return {
+          ...displayNode,
+          selected: isSelected,
+          zIndex: isSelected ? 100 : 10,
+          style: highlightedRelation
             ? {
-                opacity: isFocused ? 1 : 0.12,
+                opacity: isHighlightedEndpoint ? 1 : 0.16,
                 transition: 'opacity 160ms ease',
               }
-            : undefined,
-        className: overviewHighlightPath
-          ? isOverviewRelated
-            ? 'is-focus-related'
-            : 'is-focus-unrelated'
-          : focusedPath || selectedFolder
-            ? isFocused
+            : overviewHighlightPath
+              ? {
+                  opacity: isFocused ? 1 : 0.12,
+                  transition: 'opacity 160ms ease',
+                }
+              : undefined,
+          className: overviewHighlightPath
+            ? isOverviewRelated
               ? 'is-focus-related'
               : 'is-focus-unrelated'
-            : undefined,
-        ...(isSelected
-          ? {
-              className:
-                displayNode.data.kind === 'folder'
-                  ? 'is-focus-related is-folder-selected'
-                  : 'is-focus-related is-focus-selected',
-            }
-          : {}),
-      };
-    });
+            : focusedPath || selectedFolder
+              ? isFocused
+                ? 'is-focus-related'
+                : 'is-focus-unrelated'
+              : undefined,
+          ...(isSelected
+            ? {
+                className:
+                  displayNode.data.kind === 'folder'
+                    ? 'is-focus-related is-folder-selected'
+                    : 'is-focus-related is-focus-selected',
+              }
+            : {}),
+        };
+      });
   }, [
-    filteredFiles,
     focusedFolders,
     focusedPath,
     focusedPaths,
+    activeGraph,
     folderGraph,
     highlightedRelation,
     overviewHighlightPath,
+    layout,
     selectedFolder,
-    showFolders,
+    showFiles,
   ]);
   const nodesRef = useRef(nodes);
   nodesRef.current = nodes;
@@ -466,15 +494,16 @@ export default function ArchitectureMap({
           style: { ...edge.style, opacity: 0.06 },
         }))
       : containmentEdges;
-    if (!showImports) return visibleContainmentEdges;
+    if (!showImports && !showReExports) return visibleContainmentEdges;
     const relations = new Map<string, AnalysisGraph['edges'][number]>();
     for (const edge of activeGraph?.edges ?? []) {
+      if (edge.reExport ? !showReExports : !showImports) continue;
       const isVisible =
         visiblePaths.has(fileNodeId(edge.fromPath)) &&
         visiblePaths.has(fileNodeId(edge.toPath)) &&
         (!focusedPath || edge.fromPath === focusedPath || edge.toPath === focusedPath);
       if (!isVisible) continue;
-      const relationId = `${edge.fromPath}->${edge.toPath}`;
+      const relationId = dependencyRelationId(edge);
       if (!relations.has(relationId)) relations.set(relationId, edge);
     }
     const connectionCount = (path: string) => {
@@ -483,7 +512,7 @@ export default function ArchitectureMap({
     };
     const rankedRelations = [...relations.values()].sort((left, right) => {
       const selectedPriority = (edge: AnalysisGraph['edges'][number]) => {
-        if (`${edge.fromPath}->${edge.toPath}` === highlightedRelation) return 2;
+        if (dependencyRelationId(edge) === highlightedRelation) return 2;
         if (focusedPath && (edge.fromPath === focusedPath || edge.toPath === focusedPath)) {
           return 1;
         }
@@ -510,14 +539,11 @@ export default function ArchitectureMap({
         Boolean(overviewHighlightPath) &&
         (edge.fromPath === overviewHighlightPath || edge.toPath === overviewHighlightPath);
       const isFocused = Boolean(focusedPath || selectedFolder || isConnectedToOverviewFocus);
-      const relationId = `${edge.fromPath}->${edge.toPath}`;
+      const relationId = dependencyRelationId(edge);
       const isSelectedRelation = highlightedRelation === relationId;
       const isDimmed = highlightedRelation !== null && !isSelectedRelation;
-      const color = isSelectedRelation
-        ? mapPalette.selected
-        : isFocused
-          ? mapPalette.focusedEdge
-          : mapPalette.importEdge;
+      const relationColor = edge.reExport ? mapPalette.reExportEdge : mapPalette.importEdge;
+      const color = isSelectedRelation ? mapPalette.selected : relationColor;
       return {
         id: relationId,
         source: fileNodeId(edge.fromPath),
@@ -565,6 +591,7 @@ export default function ArchitectureMap({
     overviewHighlightPath,
     selectedFolder,
     showImports,
+    showReExports,
     visiblePaths,
   ]);
   const graphEdgesByPath = useMemo(() => {
@@ -636,6 +663,20 @@ export default function ArchitectureMap({
     }
   }
 
+  const loadFocusedGraph = (path: string, depth = focusDepth) => {
+    const requestId = ++focusedGraphRequestId.current;
+    void getAnalysisGraph(projectId, analysisId, path, FOCUSED_NODE_LIMIT, null, depth)
+      .then((nextFocusedGraph) => {
+        if (requestId !== focusedGraphRequestId.current) return;
+        setFocusedGraph(nextFocusedGraph);
+        const loadedFile = nextFocusedGraph.nodes.find((node) => node.relativePath === path);
+        if (loadedFile) setSelected(loadedFile);
+      })
+      .catch(() => {
+        // The overview still provides whatever saved links are already in memory.
+      });
+  };
+
   const chooseFile = (path: string, language?: LanguageFilter) => {
     relationStartViewport.current = null;
     setHighlightedRelation(null);
@@ -665,19 +706,8 @@ export default function ArchitectureMap({
       },
     );
 
-    // Request a compact neighborhood for the selected file. Keep the full overview
-    // snapshot untouched so it can be restored without another database query.
-    const requestId = focusedGraphRequestId.current;
-    void getAnalysisGraph(projectId, analysisId, path, FOCUSED_NODE_LIMIT)
-      .then((nextFocusedGraph) => {
-        if (requestId !== focusedGraphRequestId.current) return;
-        setFocusedGraph(nextFocusedGraph);
-        const loadedFile = nextFocusedGraph.nodes.find((node) => node.relativePath === path);
-        if (loadedFile) setSelected(loadedFile);
-      })
-      .catch(() => {
-        // The overview still provides whatever saved links are already in memory.
-      });
+    // Keep the overview snapshot cached; focused depth only reloads a bounded neighborhood.
+    loadFocusedGraph(path);
   };
 
   const showOverview = () => {
@@ -738,7 +768,7 @@ export default function ArchitectureMap({
   };
 
   const highlightRelationship = (edge: AnalysisGraph['edges'][number]) => {
-    const relationId = `${edge.fromPath}->${edge.toPath}`;
+    const relationId = dependencyRelationId(edge);
     if (highlightedRelation === relationId) {
       clearHighlightedRelation();
       return;
@@ -746,7 +776,8 @@ export default function ArchitectureMap({
     const flow = flowInstanceRef.current;
     if (!highlightedRelation) relationStartViewport.current = flow?.getViewport() ?? null;
     setHighlightedRelation(relationId);
-    setShowImports(true);
+    if (edge.reExport) setShowReExports(true);
+    else setShowImports(true);
     setWorkspacePane('map');
     void flow?.fitView({
       nodes: [{ id: fileNodeId(edge.fromPath) }, { id: fileNodeId(edge.toPath) }],
@@ -885,6 +916,36 @@ export default function ArchitectureMap({
               <h4 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">
                 Node types
               </h4>
+              <label className="mt-2 flex cursor-pointer items-center justify-between rounded px-2 py-2 text-sm text-muted-foreground hover:bg-background hover:text-foreground">
+                <span className="flex items-center gap-2">
+                  <span className="h-2 w-2 rounded-full bg-sky-400" />
+                  Files
+                </span>
+                <input
+                  className="h-4 w-4 accent-foreground"
+                  type="checkbox"
+                  checked={showFiles}
+                  onChange={(event) => setShowFiles(event.target.checked)}
+                />
+              </label>
+              <label className="flex cursor-pointer items-center justify-between rounded px-2 py-2 text-sm text-muted-foreground hover:bg-background hover:text-foreground">
+                <span className="flex items-center gap-2">
+                  <span
+                    className="h-2 w-2 rounded-sm border"
+                    style={{ borderColor: mapPalette.folder }}
+                  />
+                  Folders
+                </span>
+                <input
+                  className="h-4 w-4 accent-foreground"
+                  type="checkbox"
+                  checked={showFolders}
+                  onChange={(event) => setShowFolders(event.target.checked)}
+                />
+              </label>
+              <h4 className="mt-4 border-t border-border pt-3 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                Languages
+              </h4>
               <button
                 type="button"
                 aria-pressed={languageFilter.size === 2}
@@ -940,46 +1001,81 @@ export default function ArchitectureMap({
                   />
                 </label>
               ))}
-              <label className="mt-1 flex cursor-pointer items-center justify-between rounded px-2 py-2.5 text-sm text-muted-foreground hover:bg-background hover:text-foreground">
+              <h4 className="mt-5 border-t border-border pt-4 text-sm font-semibold uppercase tracking-wide text-muted-foreground">
+                Edge types
+              </h4>
+              <label className="mt-2 flex cursor-pointer items-center justify-between gap-2 rounded px-1 py-2 text-sm text-muted-foreground hover:bg-background hover:text-foreground">
                 <span className="flex items-center gap-2">
                   <span
-                    className="h-3 w-3 rounded-sm border"
-                    style={{ borderColor: mapPalette.folder }}
+                    className="h-0.5 w-4 rounded-full"
+                    style={{ backgroundColor: mapPalette.importEdge }}
+                    aria-hidden="true"
                   />
-                  Folders
+                  Imports
                 </span>
-                <input
-                  className="h-4 w-4 accent-foreground"
-                  type="checkbox"
-                  checked={showFolders}
-                  onChange={(event) => setShowFolders(event.target.checked)}
-                />
-              </label>
-              <h4 className="mt-5 border-t border-border pt-4 text-sm font-semibold uppercase tracking-wide text-muted-foreground">
-                Relationships
-              </h4>
-              <label className="mt-2 flex cursor-pointer items-center gap-2 rounded px-1 py-2 text-sm text-muted-foreground hover:bg-background hover:text-foreground">
                 <input
                   className="h-4 w-4 accent-foreground"
                   type="checkbox"
                   checked={showImports}
                   onChange={(event) => setShowImports(event.target.checked)}
                 />
-                Resolved imports
               </label>
-              <label className="flex cursor-pointer items-center gap-2 rounded px-1 py-2 text-sm text-muted-foreground hover:bg-background hover:text-foreground">
+              <label className="flex cursor-pointer items-center justify-between gap-2 rounded px-1 py-2 text-sm text-muted-foreground hover:bg-background hover:text-foreground">
+                <span className="flex items-center gap-2">
+                  <span
+                    className="h-0.5 w-4 rounded-full"
+                    style={{ backgroundColor: mapPalette.reExportEdge }}
+                    aria-hidden="true"
+                  />
+                  Re-exports
+                </span>
+                <input
+                  className="h-4 w-4 accent-foreground"
+                  type="checkbox"
+                  checked={showReExports}
+                  onChange={(event) => setShowReExports(event.target.checked)}
+                />
+              </label>
+              <label className="flex cursor-pointer items-center justify-between gap-2 rounded px-1 py-2 text-sm text-muted-foreground hover:bg-background hover:text-foreground">
+                <span className="flex items-center gap-2">
+                  <span
+                    className="h-0.5 w-4 rounded-full"
+                    style={{ backgroundColor: mapPalette.folderEdge }}
+                    aria-hidden="true"
+                  />
+                  Folder contents
+                </span>
                 <input
                   className="h-4 w-4 accent-foreground"
                   type="checkbox"
                   checked={showContains}
                   onChange={(event) => setShowContains(event.target.checked)}
                 />
-                Folder contents
               </label>
               <div className="mt-4 border-t border-border pt-4">
                 <h4 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">
-                  Focus
+                  Focus depth
                 </h4>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  All shows up to 500 reachable files. Hop limits keep the view focused.
+                </p>
+                <div className="mt-2 grid grid-cols-3 gap-1">
+                  {([0, 1, 2, 3, 5] as const).map((depth) => (
+                    <button
+                      key={depth}
+                      type="button"
+                      disabled={!focusedPath}
+                      aria-pressed={focusDepth === depth}
+                      onClick={() => {
+                        setFocusDepth(depth);
+                        if (focusedPath) loadFocusedGraph(focusedPath, depth);
+                      }}
+                      className={`rounded px-1.5 py-2 text-xs ${focusDepth === depth ? 'bg-sky-950 text-sky-100 ring-1 ring-sky-400/60' : 'text-muted-foreground hover:bg-background'} disabled:cursor-not-allowed disabled:opacity-40`}
+                    >
+                      {depth === 0 ? 'All' : `${depth} ${depth === 1 ? 'hop' : 'hops'}`}
+                    </button>
+                  ))}
+                </div>
                 <button
                   type="button"
                   aria-pressed={!focusedPath}
@@ -997,6 +1093,45 @@ export default function ArchitectureMap({
                 >
                   Direct links
                 </button>
+              </div>
+              <div className="mt-4 border-t border-border pt-4">
+                <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  Color legend
+                </h4>
+                <div className="mt-2 grid grid-cols-2 gap-x-2 gap-y-2 text-xs text-muted-foreground">
+                  <span className="flex items-center gap-2">
+                    <i
+                      className="h-0.5 w-4 rounded-full"
+                      style={{ backgroundColor: mapPalette.importEdge }}
+                    />
+                    Imports
+                  </span>
+                  <span className="flex items-center gap-2">
+                    <i
+                      className="h-0.5 w-4 rounded-full"
+                      style={{ backgroundColor: mapPalette.reExportEdge }}
+                    />
+                    Re-exports
+                  </span>
+                  <span className="flex items-center gap-2">
+                    <i
+                      className="h-0.5 w-4 rounded-full"
+                      style={{ backgroundColor: mapPalette.folderEdge }}
+                    />
+                    Contains
+                  </span>
+                  <span className="flex items-center gap-2">
+                    <i className="h-2 w-2 rounded-full bg-sky-400" />
+                    Files
+                  </span>
+                  <span className="flex items-center gap-2">
+                    <i
+                      className="h-2 w-2 rounded-sm border"
+                      style={{ borderColor: mapPalette.folder }}
+                    />
+                    Folders
+                  </span>
+                </div>
               </div>
             </div>
           ) : (
@@ -1276,7 +1411,7 @@ export default function ArchitectureMap({
                           (edge.fromPath === clickedPath && edge.toPath === focusedPath),
                       );
                       if (connectingEdge) {
-                        const relationId = `${connectingEdge.fromPath}->${connectingEdge.toPath}`;
+                        const relationId = dependencyRelationId(connectingEdge);
                         if (highlightedRelation === relationId) {
                           chooseFile(clickedPath, node.data.file.language);
                         } else {

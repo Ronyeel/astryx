@@ -1,5 +1,5 @@
 import type { Edge, Node } from '@xyflow/react';
-import type { AnalysisGraphNode, ScannedFile } from '@/lib/analysis';
+import type { AnalysisGraphEdge, AnalysisGraphNode, ScannedFile } from '@/lib/analysis';
 import type { ExplorerGroup, FolderNodeData, MapNode } from './types';
 import { mapPalette } from './palette';
 
@@ -13,6 +13,10 @@ export function fileNodeId(path: string) {
 
 export function folderNodeId(path: string) {
   return `folder:${path}`;
+}
+
+export function dependencyRelationId(edge: AnalysisGraphEdge): string {
+  return JSON.stringify([edge.fromPath, edge.toPath, edge.reExport]);
 }
 
 export function layoutNodes(

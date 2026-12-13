@@ -57,6 +57,7 @@ export interface AnalysisGraphEdge {
   toPath: string;
   source: string;
   line: number;
+  reExport: boolean;
 }
 
 export interface AnalysisGraph {
@@ -153,6 +154,7 @@ export function getAnalysisGraph(
   focusPath: string | null = null,
   nodeLimit = 10_000,
   folderPath: string | null = null,
+  focusDepth = 1,
 ): Promise<AnalysisGraph> {
   return invoke<AnalysisGraph>('get_analysis_graph', {
     projectId,
@@ -160,6 +162,7 @@ export function getAnalysisGraph(
     focusPath,
     folderPath,
     nodeLimit,
+    focusDepth,
   });
 }
 

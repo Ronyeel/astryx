@@ -99,6 +99,7 @@ pub struct AnalysisGraphEdge {
     pub to_path: String,
     pub source: String,
     pub line: i64,
+    pub re_export: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -388,6 +389,7 @@ pub async fn graph(
     focus_path: Option<&str>,
     folder_path: Option<&str>,
     node_limit: usize,
+    focus_depth: usize,
 ) -> Result<Option<AnalysisGraphSnapshot>, CommandError> {
     let record = sqlx::query_as::<_, (i64, i64)>(
         "SELECT source_file_count, internal_dependency_count
@@ -432,9 +434,24 @@ pub async fn graph(
     }
 
     let limit = i64::try_from(node_limit.clamp(1, 10_000)).unwrap_or(10_000);
+    let depth = i64::try_from(focus_depth.min(5)).unwrap_or(5);
     let nodes_query = match (focus_path, folder_path) {
         (Some(_), _) => {
-            "SELECT file.relative_path, file.language, file.size_bytes,
+            "WITH RECURSIVE neighborhood(relative_path, depth) AS (
+                SELECT ?, 0
+                UNION
+                SELECT CASE WHEN relation.relative_path = neighborhood.relative_path
+                    THEN relation.target_path ELSE relation.relative_path END,
+                    neighborhood.depth + 1
+                FROM neighborhood
+                JOIN analysis_imports AS relation
+                  ON relation.analysis_id = ? AND relation.resolution = 'internal'
+                 AND (relation.relative_path = neighborhood.relative_path
+                      OR relation.target_path = neighborhood.relative_path)
+                WHERE ? = 0 OR neighborhood.depth < ?
+                LIMIT 2000
+             )
+             SELECT file.relative_path, file.language, file.size_bytes,
                 COALESCE(incoming.degree, 0) AS in_degree,
                 COALESCE(outgoing.degree, 0) AS out_degree
              FROM analysis_files AS file
@@ -446,16 +463,11 @@ pub async fn graph(
                 SELECT relative_path, COUNT(*) AS degree FROM analysis_imports
                 WHERE analysis_id = ? AND resolution = 'internal' GROUP BY relative_path
              ) AS outgoing ON outgoing.relative_path = file.relative_path
-             WHERE file.analysis_id = ? AND (
-                file.relative_path = ? OR file.relative_path IN (
-                    SELECT relative_path FROM analysis_imports
-                    WHERE analysis_id = ? AND resolution = 'internal' AND target_path = ?
-                    UNION
-                    SELECT target_path FROM analysis_imports
-                    WHERE analysis_id = ? AND resolution = 'internal' AND relative_path = ?
-                )
-             )
+             WHERE file.analysis_id = ?
+               AND file.relative_path IN (SELECT relative_path FROM neighborhood)
              ORDER BY (file.relative_path = ?) DESC,
+                (SELECT MIN(depth) FROM neighborhood
+                 WHERE neighborhood.relative_path = file.relative_path) ASC,
                 (COALESCE(incoming.degree, 0) + COALESCE(outgoing.degree, 0)) DESC,
                 file.relative_path ASC LIMIT ?"
         }
@@ -495,27 +507,29 @@ pub async fn graph(
                 file.relative_path ASC LIMIT ?"
         }
     };
-    let mut nodes_query = sqlx::query_as::<_, AnalysisGraphNode>(nodes_query)
-        .bind(analysis_id)
-        .bind(analysis_id)
-        .bind(analysis_id);
-    match (focus_path, folder_path) {
-        (Some(focus_path), _) => {
-            nodes_query = nodes_query
-                .bind(focus_path)
-                .bind(analysis_id)
-                .bind(focus_path)
-                .bind(analysis_id)
-                .bind(focus_path)
-                .bind(focus_path);
-        }
-        (None, Some(folder_path)) => {
+    let mut nodes_query = sqlx::query_as::<_, AnalysisGraphNode>(nodes_query);
+    if let Some(focus_path) = focus_path {
+        nodes_query = nodes_query
+            .bind(focus_path)
+            .bind(analysis_id)
+            .bind(depth)
+            .bind(depth)
+            .bind(analysis_id)
+            .bind(analysis_id)
+            .bind(analysis_id)
+            .bind(focus_path)
+            .bind(limit);
+    } else {
+        nodes_query = nodes_query
+            .bind(analysis_id)
+            .bind(analysis_id)
+            .bind(analysis_id);
+        if let Some(folder_path) = folder_path {
             nodes_query = nodes_query.bind(folder_path).bind(folder_path);
         }
-        (None, None) => {}
+        nodes_query = nodes_query.bind(limit);
     }
     let nodes = nodes_query
-        .bind(limit)
         .fetch_all(pool)
         .await
         .map_err(|error| CommandError::database("analysis_graph_nodes", error))?;
@@ -536,7 +550,7 @@ pub async fn graph(
             .map(|node| node.relative_path.as_str())
             .collect::<Vec<_>>();
         let mut query = QueryBuilder::<Sqlite>::new(
-            "SELECT relative_path AS from_path, target_path AS to_path, source, line
+            "SELECT relative_path AS from_path, target_path AS to_path, source, line, re_export
              FROM analysis_imports WHERE analysis_id = ",
         );
         query
