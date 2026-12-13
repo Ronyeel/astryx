@@ -8,6 +8,13 @@
     "core:event:allow-listen",
     "core:event:allow-unlisten",
     "deep-link:default",
-    "opener:allow-open-url"
+    {
+      "identifier": "opener:allow-open-url",
+      "allow": [
+        {
+          "url": "https://mxcxetcfpbhqzgruvtvh.supabase.co/**"
+        }
+      ]
+    }
   ]
 }

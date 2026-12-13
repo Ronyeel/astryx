@@ -14,15 +14,17 @@ import {
 import { getAppInfo, isDesktopRuntime } from '@/lib/tauri';
 import { RefreshIcon } from '@/components/architecture-map/Icons';
 import brandLogo from '@/assets/brand/astryx-logo.webp';
+import { AIWorkspace } from '@/components/AIWorkspace';
 
 const ArchitectureMap = lazy(() => import('@/components/ArchitectureMap'));
 
-type WorkspacePage = 'projects' | 'overview' | 'map' | 'structure' | 'symbols' | 'history';
+type WorkspacePage = 'projects' | 'overview' | 'map' | 'ai' | 'structure' | 'symbols' | 'history';
 
 const workspacePages: { id: WorkspacePage; label: string }[] = [
   { id: 'projects', label: 'Projects' },
   { id: 'overview', label: 'Overview' },
   { id: 'map', label: 'Map' },
+  { id: 'ai', label: 'AI assistant' },
   { id: 'structure', label: 'Structure' },
   { id: 'symbols', label: 'Files & symbols' },
   { id: 'history', label: 'History' },
@@ -467,11 +469,12 @@ export default function App() {
               >
                 <p
                   className={`text-xs font-medium uppercase tracking-wide text-muted-foreground ${activePage === 'map' ? 'sr-only' : ''}`}
+                  hidden={activePage === 'ai'}
                 >
                   {workspacePages.find((page) => page.id === activePage)?.label ?? 'Project'}
                 </p>
                 <div
-                  className={`flex flex-wrap items-start justify-between gap-4 ${activePage === 'map' ? 'hidden' : 'mt-2'}`}
+                  className={`flex flex-wrap items-start justify-between gap-4 ${activePage === 'map' || activePage === 'ai' ? 'hidden' : 'mt-2'}`}
                 >
                   <div className="min-w-0">
                     <h2 className={`${activePage === 'map' ? 'text-sm' : 'text-lg'} font-semibold`}>
@@ -491,18 +494,20 @@ export default function App() {
                     Change project
                   </button>
                 </div>
-                {!analysisSummary && !historyLoading && (
+                {!analysisSummary && !historyLoading && activePage !== 'ai' && (
                   <p className="mt-4 rounded border border-border px-4 py-3 text-sm text-muted-foreground">
                     {analysisHistory.length === 0
                       ? 'No scan has been saved for this project yet. Start a scan to build its local map.'
                       : 'The saved scan could not be loaded. Retry loading the project or run a fresh scan.'}
                   </p>
                 )}
-                {(activePage !== 'map' || analysisProjectId === activeProject.id) && (
+                {(activePage === 'ai'
+                  ? analysisProjectId === activeProject.id
+                  : activePage !== 'map' || analysisProjectId === activeProject.id) && (
                   <div
-                    className={`flex flex-wrap items-center gap-3 ${activePage === 'map' ? 'shrink-0 py-2' : 'mt-4 border-t border-border pt-4'}`}
+                    className={`flex flex-wrap items-center gap-3 ${activePage === 'map' ? 'shrink-0 py-2' : activePage === 'ai' ? 'mt-0' : 'mt-4 border-t border-border pt-4'}`}
                   >
-                    {activePage !== 'map' && (
+                    {activePage !== 'map' && activePage !== 'ai' && (
                       <button
                         className="rounded-md border border-border px-3 py-2 text-sm font-medium hover:bg-border disabled:cursor-not-allowed disabled:opacity-50"
                         type="button"
@@ -552,9 +557,16 @@ export default function App() {
 
                 {analysisSummary?.projectId === activeProject.id && (
                   <div
-                    className={`${activePage === 'map' ? 'mt-0 flex min-h-0 flex-1 flex-col overflow-hidden' : 'mt-5 border-t border-border pt-4'}`}
+                    className={`${activePage === 'map' ? 'mt-0 flex min-h-0 flex-1 flex-col overflow-hidden' : activePage === 'ai' ? 'mt-0' : 'mt-5 border-t border-border pt-4'}`}
                     aria-live="polite"
                   >
+                    {activePage === 'ai' && (
+                      <AIWorkspace
+                        projectId={activeProject.id}
+                        analysisId={analysisSummary.analysisId}
+                      />
+                    )}
+
                     {activePage === 'overview' && (
                       <>
                         <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -745,8 +757,27 @@ export default function App() {
                           key={analysisSummary.analysisId}
                           projectId={activeProject.id}
                           analysisId={analysisSummary.analysisId}
+                          onOpenAI={() => setActivePage('ai')}
                         />
                       </Suspense>
+                    )}
+
+                    {activePage === 'ai' && analysisSummary?.projectId !== activeProject.id && (
+                      <section className="mt-5 rounded-lg border border-border bg-background p-5 sm:p-6">
+                        <h3 className="text-lg font-semibold">Scan this project to get started</h3>
+                        <p className="mt-2 max-w-2xl text-sm leading-6 text-muted-foreground">
+                          ASTRYX AI explains the latest local analysis. Run a scan first; your files
+                          remain on this device unless you request an AI explanation.
+                        </p>
+                        <button
+                          className="mt-4 rounded-md border border-border px-4 py-2 text-sm font-medium hover:bg-card disabled:opacity-50"
+                          type="button"
+                          onClick={() => void handleAnalyzeProject()}
+                          disabled={Boolean(analysisProjectId) || busy}
+                        >
+                          {analysisProjectId === activeProject.id ? 'Scanning…' : 'Scan project'}
+                        </button>
+                      </section>
                     )}
 
                     {activePage === 'symbols' && (

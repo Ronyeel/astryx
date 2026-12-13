@@ -260,20 +260,31 @@ async fn request_gemini(
         .await
         .map_err(|_| "The ASTRYX AI service could not be reached.".to_owned())?;
 
-    if response.status() == reqwest::StatusCode::TOO_MANY_REQUESTS {
+    let status = response.status();
+    let response_body = response
+        .text()
+        .await
+        .map_err(|_| "The Gemini service returned an unreadable response.".to_owned())?;
+
+    if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
         return Err("The daily AI request limit has been reached. Try again tomorrow.".to_owned());
     }
-    if response.status() == reqwest::StatusCode::UNAUTHORIZED {
+    if status == reqwest::StatusCode::UNAUTHORIZED {
         return Err("Your Google sign-in has expired. Sign in again to use AI.".to_owned());
     }
-    if !response.status().is_success() {
+    if !status.is_success() {
+        if status.is_client_error() {
+            if let Some(message) = serde_json::from_str::<serde_json::Value>(&response_body)
+                .ok()
+                .and_then(|body| body.get("error")?.as_str().map(str::to_owned))
+            {
+                return Err(message.chars().take(300).collect());
+            }
+        }
         return Err("The Gemini service request failed. Please try again later.".to_owned());
     }
 
-    response
-        .text()
-        .await
-        .map_err(|_| "The Gemini service returned an unreadable response.".to_owned())
+    Ok(response_body)
 }
 
 fn parse_draft(response: &str) -> Result<GeminiDraft, String> {

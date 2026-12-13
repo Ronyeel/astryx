@@ -32,7 +32,7 @@ The application supports `.js`, `.jsx`, `.ts`, and `.tsx` source files. Analysis
 
 ## AI Explanations
 
-ASTRYX includes an optional Gemini assistant in the architecture map's **Details** panel. Users sign in with Google and can:
+ASTRYX includes an optional Gemini assistant in its dedicated **AI assistant** workspace tab. Users sign in with Google and can:
 
 - Ask questions about the analyzed project architecture.
 - Get an explanation of the selected file.
@@ -174,13 +174,14 @@ cargo test --manifest-path src-tauri/Cargo.toml --workspace
 .
 ├── src/                         React and TypeScript application
 │   ├── components/              UI and architecture-map components
+│   ├── assets/brand/             App logo assets
 │   └── lib/                     Typed Tauri command adapters
 ├── src-tauri/
 │   ├── src/                     Tauri commands, storage, and app setup
 │   ├── crates/analysis-core/    Reusable Rust analysis engine
 │   ├── migrations/              SQLite schema migrations
 │   ├── capabilities/            Tauri window permissions
-│   └── icons/                   Application icon resources
+│   └── icons/                   Generated desktop and platform app icons
 ├── supabase/
 │   ├── functions/               Authenticated Gemini proxy
 │   └── migrations/              AI usage limits

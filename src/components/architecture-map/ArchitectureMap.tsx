@@ -31,7 +31,6 @@ import {
   type ScannedFile,
 } from '@/lib/analysis';
 import { CodeInspector, MapCount, RelationshipList, formatBytes } from './CodeInspector';
-import { GeminiPanel } from './GeminiPanel';
 import {
   buildContainmentEdges,
   dependencyRelationId,
@@ -56,9 +55,11 @@ const EXPLORER_PAGE_SIZE = 200;
 export default function ArchitectureMap({
   projectId,
   analysisId,
+  onOpenAI,
 }: {
   projectId: string;
   analysisId: string;
+  onOpenAI: () => void;
 }) {
   const [graph, setGraph] = useState<AnalysisGraph | null>(null);
   const [explorerFiles, setExplorerFiles] = useState<ScannedFile[]>([]);
@@ -727,16 +728,6 @@ export default function ArchitectureMap({
     setSelectedFolder(null);
   };
 
-  const openCitation = (path: string, line: number) => {
-    const file =
-      filesByPath.get(path) ?? explorerFiles.find((candidate) => candidate.relativePath === path);
-    if (!file) return;
-    chooseFile(path, file.language);
-    setCitationTarget({ path, line });
-    setVisibleLineCount(Math.max(180, line + 20));
-    setWorkspacePane('details');
-  };
-
   const chooseFolder = (path: string) => {
     relationStartViewport.current = null;
     setHighlightedRelation(null);
@@ -1336,6 +1327,15 @@ export default function ArchitectureMap({
                   Code
                 </button>
               )}
+              <button
+                type="button"
+                onClick={onOpenAI}
+                className="rounded border border-border px-2 py-1 text-xs hover:bg-card"
+                aria-label="Open AI assistant"
+                title="Open AI assistant"
+              >
+                AI
+              </button>
               {detailsCollapsed && (
                 <button
                   type="button"
@@ -1644,13 +1644,6 @@ export default function ArchitectureMap({
                 open its focused view.
               </p>
             </details>
-
-            <GeminiPanel
-              projectId={projectId}
-              analysisId={analysisId}
-              selected={selected}
-              onOpenCitation={openCitation}
-            />
           </div>
           {!detailsCollapsed && <div {...resizeSeparator('details', -1)} />}
         </aside>
