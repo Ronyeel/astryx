@@ -53,7 +53,8 @@ summary:focus-visible {
 }
 
 .code-graph-canvas {
-  height: clamp(440px, calc(100dvh - 300px), 1200px);
+  min-height: 0;
+  flex: 1;
   background-color: #101216;
   background-image:
     radial-gradient(circle, rgb(148 163 184 / 8%) 1px, transparent 1px),
@@ -65,6 +66,37 @@ summary:focus-visible {
 
 .code-graph-canvas .react-flow__edge-path {
   vector-effect: non-scaling-stroke;
+  transition:
+    opacity 160ms ease,
+    stroke-width 160ms ease;
+}
+
+.code-graph-canvas .react-flow__edge {
+  transition: opacity 160ms ease;
+}
+
+.code-graph-canvas .react-flow__node {
+  transition: opacity 160ms ease;
+}
+
+.code-graph-canvas.has-file-focus .react-flow__node:not(.is-focus-related) {
+  opacity: 0.14;
+}
+
+.code-graph-canvas.has-file-focus.is-focused-zoomed-in .react-flow__node:not(.is-focus-related) {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.code-graph-canvas.has-file-focus.is-focused-zoomed-in .react-flow__edge.is-focus-unrelated {
+  opacity: 0 !important;
+  pointer-events: none;
+}
+
+.code-graph-canvas .react-flow__node.is-focus-selected .code-node {
+  border-color: #f0bd68;
+  background: #342b1c;
+  box-shadow: 0 0 0 2px rgb(240 189 104 / 24%);
 }
 
 .code-graph-canvas .react-flow__edge-textbg {
@@ -121,22 +153,6 @@ summary:focus-visible {
 
 .code-node--selected {
   border-color: #aab8d2;
-}
-
-.code-node--galaxy {
-  justify-content: center;
-  border-radius: 50%;
-  border-color: transparent;
-  background: transparent;
-}
-
-.code-node--galaxy:hover {
-  border-color: transparent;
-  background: transparent;
-}
-
-.code-node--galaxy .code-node__dot {
-  transform: scale(var(--dot-scale, 1));
 }
 
 .code-node__dot {
@@ -242,7 +258,7 @@ summary:focus-visible {
   font-size: 10px;
 }
 
-.code-folder-node--galaxy {
+.code-graph-canvas.is-zoomed-out .code-node {
   width: 38px;
   min-height: 38px;
   justify-content: center;
@@ -252,7 +268,32 @@ summary:focus-visible {
   background: transparent;
 }
 
-.code-folder-node--galaxy::before {
+.code-graph-canvas.is-zoomed-out .code-node:hover,
+.code-graph-canvas.is-zoomed-out .code-node--selected {
+  border-color: transparent;
+  background: transparent;
+}
+
+.code-graph-canvas.is-zoomed-out .code-node__label,
+.code-graph-canvas.is-zoomed-out .code-folder-node__label {
+  display: none;
+}
+
+.code-graph-canvas.is-zoomed-out .code-node__dot {
+  transform: scale(var(--dot-scale, 1));
+}
+
+.code-graph-canvas.is-zoomed-out .code-folder-node {
+  width: 38px;
+  min-height: 38px;
+  justify-content: center;
+  padding: 0;
+  border-color: transparent;
+  border-radius: 50%;
+  background: transparent;
+}
+
+.code-graph-canvas.is-zoomed-out .code-folder-node::before {
   width: 14px;
   height: 14px;
   border: 2px solid #f0bd68;
@@ -261,8 +302,8 @@ summary:focus-visible {
   content: '';
 }
 
-.code-folder-node--galaxy:hover,
-.code-folder-node--galaxy.code-folder-node--selected {
+.code-graph-canvas.is-zoomed-out .code-folder-node:hover,
+.code-graph-canvas.is-zoomed-out .code-folder-node--selected {
   border-color: transparent;
   background: transparent;
 }

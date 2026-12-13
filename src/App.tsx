@@ -183,10 +183,10 @@ export default function App() {
   return (
     <main className="min-h-dvh w-full bg-background text-foreground">
       <section
-        className={`w-full px-3 sm:px-5 lg:px-7 ${activePage === 'map' ? 'h-dvh overflow-hidden py-2' : 'min-h-dvh py-4 lg:py-5'}`}
+        className={`w-full ${activePage === 'map' ? 'h-dvh overflow-hidden px-2 py-2 sm:px-3 lg:px-3' : 'min-h-dvh px-3 py-4 sm:px-5 lg:px-7 lg:py-5'}`}
       >
         <header
-          className={`border-b border-border ${activePage === 'map' ? 'flex min-h-11 items-center justify-between gap-4 pb-2' : 'pb-6'}`}
+          className={`border-b border-border ${activePage === 'map' ? 'flex min-h-11 items-center gap-2 pb-2 sm:gap-4' : 'pb-6'}`}
         >
           {activePage === 'map' ? (
             <>
@@ -196,9 +196,32 @@ export default function App() {
                   {activeProject?.displayName ?? 'Local code intelligence'}
                 </span>
               </div>
-              <p className="truncate text-xs text-muted-foreground" role="status">
-                {runtimeError ?? (appInfo ? 'Ready · Local only' : 'Starting…')}
-              </p>
+              <div
+                id="map-node-search-slot"
+                className="mx-1 min-w-0 flex-1 sm:mx-3"
+                aria-label="Search map nodes"
+              />
+              <div className="flex shrink-0 items-center gap-2">
+                <nav className="flex items-center gap-1" aria-label="Project navigation">
+                  <button
+                    className="rounded border border-border px-2.5 py-1.5 text-xs hover:bg-card"
+                    type="button"
+                    onClick={() => setActivePage('overview')}
+                  >
+                    Overview
+                  </button>
+                  <button
+                    className="rounded border border-border px-2.5 py-1.5 text-xs hover:bg-card"
+                    type="button"
+                    onClick={() => setActivePage('projects')}
+                  >
+                    Projects
+                  </button>
+                </nav>
+                <p className="hidden truncate text-xs text-muted-foreground sm:block" role="status">
+                  {runtimeError ?? (appInfo ? 'Ready · Local only' : 'Starting…')}
+                </p>
+              </div>
             </>
           ) : (
             <>
@@ -260,7 +283,9 @@ export default function App() {
             </div>
           </aside>
 
-          <div className={`min-w-0 ${activePage === 'map' ? 'h-full min-h-0 overflow-auto' : ''}`}>
+          <div
+            className={`min-w-0 ${activePage === 'map' ? 'h-full min-h-0 overflow-hidden' : ''}`}
+          >
             {!activeProject && activePage !== 'projects' && (
               <section className="mt-8 rounded-md border border-border bg-card px-6 py-8 sm:px-8">
                 <p
@@ -421,15 +446,17 @@ export default function App() {
 
             {activeProject && (
               <section
-                className={`rounded-md border border-border bg-card ${activePage === 'map' ? 'mt-0 h-full min-h-0 overflow-auto border-0 bg-transparent p-0' : 'mt-8 p-5'}`}
+                className={`rounded-md border border-border bg-card ${activePage === 'map' ? 'mt-0 flex h-full min-h-0 flex-col overflow-hidden border-0 bg-transparent p-0' : 'mt-8 p-5'}`}
                 aria-live="polite"
                 hidden={activePage === 'projects'}
               >
-                <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                <p
+                  className={`text-xs font-medium uppercase tracking-wide text-muted-foreground ${activePage === 'map' ? 'sr-only' : ''}`}
+                >
                   {workspacePages.find((page) => page.id === activePage)?.label ?? 'Project'}
                 </p>
                 <div
-                  className={`flex flex-wrap items-start justify-between gap-4 ${activePage === 'map' ? 'mt-0 items-center' : 'mt-2'}`}
+                  className={`flex flex-wrap items-start justify-between gap-4 ${activePage === 'map' ? 'hidden' : 'mt-2'}`}
                 >
                   <div className="min-w-0">
                     <h2 className={`${activePage === 'map' ? 'text-sm' : 'text-lg'} font-semibold`}>
@@ -457,7 +484,7 @@ export default function App() {
                   </p>
                 )}
                 <div
-                  className={`flex flex-wrap items-center gap-3 ${activePage === 'map' ? 'mt-2 border-b border-border pb-2' : 'mt-4 border-t border-border pt-4'}`}
+                  className={`flex flex-wrap items-center gap-3 ${activePage === 'map' ? 'shrink-0 border-b border-border py-2' : 'mt-4 border-t border-border pt-4'}`}
                 >
                   <button
                     className="rounded-md border border-border px-3 py-2 text-sm font-medium hover:bg-border disabled:cursor-not-allowed disabled:opacity-50"
@@ -506,7 +533,7 @@ export default function App() {
 
                 {analysisSummary?.projectId === activeProject.id && (
                   <div
-                    className={`${activePage === 'map' ? 'mt-2' : 'mt-5 border-t border-border pt-4'}`}
+                    className={`${activePage === 'map' ? 'mt-0 flex min-h-0 flex-1 flex-col overflow-hidden' : 'mt-5 border-t border-border pt-4'}`}
                     aria-live="polite"
                   >
                     {activePage === 'overview' && (
