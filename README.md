@@ -15,6 +15,7 @@ ASTRYX combines a React interface with a Tauri and Rust backend:
 - **Cycle detection** for strongly connected dependency groups.
 - **Search and source inspection** for files from the most recent analysis.
 - **Persistent analysis history** backed by a local SQLite database.
+- **Optional Gemini AI explanations** through a secured service; users sign in with Google and do not enter an API key.
 - **Cancellation and bounded processing** for large or slow repositories.
 - **Progress reporting** during discovery and parsing.
 
@@ -27,11 +28,47 @@ ASTRYX combines a React interface with a Tauri and Rust backend:
 5. Relative imports are resolved to local files where possible.
 6. The analysis is stored locally and rendered as an interactive architecture graph.
 
-The application supports `.js`, `.jsx`, `.ts`, and `.tsx` source files. Analysis is structural: it does not replace a compiler or language server and does not send source content to external services.
+The application supports `.js`, `.jsx`, `.ts`, and `.tsx` source files. Analysis is structural: it does not replace a compiler or language server. Local analysis does not send source content to external services; optional AI requests are described below.
+
+## AI Explanations
+
+ASTRYX includes an optional Gemini assistant in the architecture map's **Details** panel. Users sign in with Google and can:
+
+- Ask questions about the analyzed project architecture.
+- Get an explanation of the selected file.
+- Request evidence-based suggestions for structural improvements.
+
+No Gemini API key is required from end users. The Gemini key is stored as a Supabase Edge Function secret and never shipped in the desktop app. Google sign-in is required to protect the shared service. The hosted service currently limits use to 20 requests per user per day and 200 requests across all users per day.
+
+### What gets sent
+
+AI is opt-in. Nothing leaves the device for AI until you request an explanation. The app sends the request to the ASTRYX Supabase Edge Function, which forwards it to Google's Gemini API over HTTPS with:
+
+- A bounded excerpt of the analyzed dependency graph (up to 120 file nodes and 160 relationships).
+- The selected file's source excerpt when you ask about a file or have a file selected for a request (up to 96 KiB and 180 lines).
+- Your question and instructions for producing an evidence-based response.
+
+The entire repository is not uploaded. The selected file excerpt is read from the project directory at request time. Review Google's and Supabase's data handling terms before using AI with sensitive source code.
+
+### Service setup (maintainers)
+
+1. Copy `.env.example` to `.env`. The Supabase URL and publishable key are public client configuration; they are not service secrets.
+2. In Supabase Auth, enable Google as a provider and configure its Google OAuth credentials.
+3. Add `astryx://auth/callback` to the Supabase project's allowed redirect URLs.
+4. Add `GEMINI_API_KEY` in the Supabase project's **Edge Function Secrets**. Never put this key in the app, `.env`, or source control.
+5. Link the Supabase CLI to the project, apply the migrations, and deploy the function:
+
+   ```sh
+   supabase link --project-ref <project-ref>
+   supabase db push
+   supabase functions deploy gemini-explain
+   ```
+
+The database migration enforces per-user and global daily limits. The function requires a verified Supabase user session and keeps the Gemini credential server-side.
 
 ## Privacy and Local Storage
 
-ASTRYX is designed to keep project data on the device:
+ASTRYX keeps core analysis local. The optional Gemini integration sends only the bounded context described in [AI Explanations](#ai-explanations) through Supabase and to Google, and only when you explicitly request an explanation.
 
 - Source analysis runs locally.
 - Project registrations and analysis snapshots are stored in SQLite in Tauri's application-local-data directory.
@@ -54,16 +91,17 @@ The current implementation:
 
 ## Technology
 
-| Layer                 | Technology               |
-| --------------------- | ------------------------ |
-| Desktop shell         | Tauri 2                  |
-| Frontend              | React 19, TypeScript 5.9 |
-| Build and development | Vite 8                   |
-| Graph interface       | React Flow               |
-| Styling               | Tailwind CSS 4           |
-| Analysis engine       | Rust, Tree-sitter        |
-| Persistence           | SQLite, SQLx             |
-| Package manager       | pnpm                     |
+| Layer                 | Technology                                      |
+| --------------------- | ----------------------------------------------- |
+| Desktop shell         | Tauri 2                                         |
+| Frontend              | React 19, TypeScript 5.9                        |
+| Build and development | Vite 8                                          |
+| Graph interface       | React Flow                                      |
+| Styling               | Tailwind CSS 4                                  |
+| Analysis engine       | Rust, Tree-sitter                               |
+| Persistence           | SQLite, SQLx                                    |
+| AI service            | Supabase Auth and Edge Functions, Google Gemini |
+| Package manager       | pnpm                                            |
 
 ## Prerequisites
 
@@ -82,6 +120,7 @@ Follow the official [Tauri prerequisites](https://v2.tauri.app/start/prerequisit
 git clone https://github.com/Ronyeel/astryx.git
 cd astryx
 pnpm install
+cp .env.example .env
 pnpm tauri:dev
 ```
 
@@ -142,6 +181,10 @@ cargo test --manifest-path src-tauri/Cargo.toml --workspace
 │   ├── migrations/              SQLite schema migrations
 │   ├── capabilities/            Tauri window permissions
 │   └── icons/                   Application icon resources
+├── supabase/
+│   ├── functions/               Authenticated Gemini proxy
+│   └── migrations/              AI usage limits
+├── .env.example                 Public Supabase client configuration
 ├── package.json                 Frontend dependencies and scripts
 └── pnpm-lock.yaml               pnpm dependency lockfile
 ```

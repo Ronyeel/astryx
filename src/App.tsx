@@ -13,6 +13,7 @@ import {
 } from '@/lib/analysis';
 import { getAppInfo, isDesktopRuntime } from '@/lib/tauri';
 import { RefreshIcon } from '@/components/architecture-map/Icons';
+import brandLogo from '@/assets/brand/astryx-logo.webp';
 
 const ArchitectureMap = lazy(() => import('@/components/ArchitectureMap'));
 
@@ -191,7 +192,10 @@ export default function App() {
           {activePage === 'map' ? (
             <>
               <div className="flex min-w-0 items-center gap-4">
-                <h1 className="text-lg font-semibold tracking-tight">ASTRYX</h1>
+                <div className="flex shrink-0 items-center gap-2">
+                  <img className="h-7 w-7 object-contain" src={brandLogo} alt="" />
+                  <h1 className="text-lg font-semibold tracking-tight">ASTRYX</h1>
+                </div>
                 <span className="hidden text-xs text-muted-foreground sm:inline">
                   {activeProject?.displayName ?? 'Local code intelligence'}
                 </span>
@@ -249,7 +253,10 @@ export default function App() {
                   <p className="text-xs font-medium tracking-[0.2em] text-muted-foreground">
                     LOCAL CODE INTELLIGENCE
                   </p>
-                  <h1 className="mt-2 text-3xl font-semibold tracking-tight">ASTRYX</h1>
+                  <div className="mt-2 flex items-center gap-3">
+                    <img className="h-12 w-12 object-contain" src={brandLogo} alt="" />
+                    <h1 className="text-3xl font-semibold tracking-tight">ASTRYX</h1>
+                  </div>
                   <p className="mt-1 text-sm text-muted-foreground">
                     Understand your codebase. Keep your code yours.
                   </p>

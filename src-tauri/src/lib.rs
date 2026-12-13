@@ -43,6 +43,9 @@ async fn app_info(state: tauri::State<'_, AppState>) -> Result<AppInfo, errors::
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|_app, _argv, _cwd| {}))
+        .plugin(tauri_plugin_deep_link::init())
+        .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let log_directory = app.path().app_log_dir()?;
@@ -74,9 +77,6 @@ pub fn run() {
             analysis_commands::search_analysis_files,
             analysis_commands::list_analysis_files,
             analysis_commands::get_analysis_source,
-            gemini::gemini_key_status,
-            gemini::save_gemini_key,
-            gemini::remove_gemini_key,
             gemini::explain_codebase
         ])
         .run(tauri::generate_context!())

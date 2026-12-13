@@ -1,0 +1,4 @@
+project_id = "astryx"
+
+[functions.gemini-explain]
+verify_jwt = true

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { AnalysisGraph, AnalysisGraphNode, AnalysisSource } from '@/lib/analysis';
 import { dependencyRelationId } from './graph-model';
 import { ChevronIcon } from './Icons';
@@ -6,6 +6,7 @@ import { highlightCodeLines } from './syntax-highlight';
 
 export function CodeInspector({
   selected,
+  citationLine,
   source,
   sourceLines,
   sourceLoading,
@@ -16,6 +17,7 @@ export function CodeInspector({
   onCollapse,
 }: {
   selected: AnalysisGraphNode | null;
+  citationLine?: number | null;
   source: AnalysisSource | null;
   sourceLines: string[];
   sourceLoading: boolean;
@@ -25,12 +27,17 @@ export function CodeInspector({
   onShowMore: () => void;
   onCollapse?: () => void;
 }) {
+  const citationRef = useRef<HTMLLIElement | null>(null);
   const visibleLines = useMemo(
     () => sourceLines.slice(0, visibleLineCount),
     [sourceLines, visibleLineCount],
   );
   const highlightedLines = useMemo(() => highlightCodeLines(visibleLines), [visibleLines]);
   const importLines = new Set(outgoingEdges.map((edge) => edge.line));
+
+  useEffect(() => {
+    if (citationLine) citationRef.current?.scrollIntoView({ block: 'center' });
+  }, [citationLine, selected, source, visibleLines.length]);
 
   return (
     <section className="flex h-full min-h-0 flex-col bg-black" aria-label="Code inspector">
@@ -87,9 +94,11 @@ export function CodeInspector({
                     const lineNumber = index + 1;
                     const isImport =
                       importLines.has(lineNumber) && /^(import|export)\b/.test(line.trim());
+                    const isCitation = citationLine === lineNumber;
                     return (
                       <li
-                        className={`grid grid-cols-[2.75rem_minmax(0,1fr)] gap-2 border-l-2 pr-4 ${isImport ? 'border-sky-500 bg-[#0d1a27]' : 'border-transparent'}`}
+                        ref={isCitation ? citationRef : undefined}
+                        className={`grid grid-cols-[2.75rem_minmax(0,1fr)] gap-2 border-l-2 pr-4 ${isCitation ? 'border-amber-300 bg-amber-950/50' : isImport ? 'border-sky-500 bg-[#0d1a27]' : 'border-transparent'}`}
                         key={lineNumber}
                       >
                         <span className="select-none text-right text-[#737373]">{lineNumber}</span>

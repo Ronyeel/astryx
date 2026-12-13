@@ -18,7 +18,7 @@ import {
   type Viewport,
 } from '@xyflow/react';
 import type { CSSProperties } from 'react';
-// @ts-expect-error CSS side-effect import is handled by the bundler.
+// @ts-ignore - CSS is imported at runtime, while some TS setups do not expose its declarations.
 import '@xyflow/react/dist/style.css';
 import {
   getAnalysisSource,
@@ -31,6 +31,7 @@ import {
   type ScannedFile,
 } from '@/lib/analysis';
 import { CodeInspector, MapCount, RelationshipList, formatBytes } from './CodeInspector';
+import { GeminiPanel } from './GeminiPanel';
 import {
   buildContainmentEdges,
   dependencyRelationId,
@@ -89,6 +90,7 @@ export default function ArchitectureMap({
   const [source, setSource] = useState<AnalysisSource | null>(null);
   const [sourceLoading, setSourceLoading] = useState(false);
   const [sourceError, setSourceError] = useState<string | null>(null);
+  const [citationTarget, setCitationTarget] = useState<{ path: string; line: number } | null>(null);
   const [visibleLineCount, setVisibleLineCount] = useState(180);
   const [explorerWidth, setExplorerWidth] = useState(210);
   const [inspectorWidth, setInspectorWidth] = useState(300);
@@ -679,6 +681,7 @@ export default function ArchitectureMap({
   };
 
   const chooseFile = (path: string, language?: LanguageFilter) => {
+    setCitationTarget(null);
     relationStartViewport.current = null;
     setHighlightedRelation(null);
     setOverviewHighlightPath(null);
@@ -722,6 +725,16 @@ export default function ArchitectureMap({
     setFocusedPath(null);
     setSelected(null);
     setSelectedFolder(null);
+  };
+
+  const openCitation = (path: string, line: number) => {
+    const file =
+      filesByPath.get(path) ?? explorerFiles.find((candidate) => candidate.relativePath === path);
+    if (!file) return;
+    chooseFile(path, file.language);
+    setCitationTarget({ path, line });
+    setVisibleLineCount(Math.max(180, line + 20));
+    setWorkspacePane('details');
   };
 
   const chooseFolder = (path: string) => {
@@ -1250,6 +1263,11 @@ export default function ArchitectureMap({
           {!inspectorCollapsed && (
             <CodeInspector
               selected={selected}
+              citationLine={
+                citationTarget && citationTarget.path === selected?.relativePath
+                  ? citationTarget.line
+                  : null
+              }
               source={source}
               sourceLines={sourceLines}
               sourceLoading={sourceLoading}
@@ -1565,6 +1583,11 @@ export default function ArchitectureMap({
                     <div className="mt-3 flex h-[min(58dvh,620px)] min-h-[280px] overflow-hidden rounded border border-border bg-background">
                       <CodeInspector
                         selected={selected}
+                        citationLine={
+                          citationTarget?.path === selected.relativePath
+                            ? citationTarget.line
+                            : null
+                        }
                         source={source}
                         sourceLines={sourceLines}
                         sourceLoading={sourceLoading}
@@ -1621,6 +1644,13 @@ export default function ArchitectureMap({
                 open its focused view.
               </p>
             </details>
+
+            <GeminiPanel
+              projectId={projectId}
+              analysisId={analysisId}
+              selected={selected}
+              onOpenCitation={openCitation}
+            />
           </div>
           {!detailsCollapsed && <div {...resizeSeparator('details', -1)} />}
         </aside>
