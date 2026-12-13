@@ -81,7 +81,8 @@ const builtInTypes = new Set([
 
 const numberPattern = /^(?:0[xob][\da-f]+|\d+(?:\.\d+)?(?:e[+-]?\d+)?n?)/i;
 const identifierPattern = /^[A-Za-z_$][\w$]*/;
-const operatorPattern = /^(?:===|!==|=>|==|!=|<=|>=|\+\+|--|&&|\|\||\?\?|\?\.|\+=|-=|\*=|\/=|[+\-*\/%=&|^!~<>?:])/;
+const operatorPattern =
+  /^(?:===|!==|=>|==|!=|<=|>=|\+\+|--|&&|\|\||\?\?|\?\.|\+=|-=|\*=|\/=|[+\-*\x2f%=&|^!~<>?:])/;
 
 export function highlightCodeLines(lines: string[]): CodeToken[][] {
   let inBlockComment = false;

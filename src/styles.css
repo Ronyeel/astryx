@@ -57,10 +57,10 @@ summary:focus-visible {
   flex: 1;
   user-select: none;
   -webkit-user-select: none;
-  background-color: #0b1421;
+  background-color: #0a1422;
   background-image:
-    radial-gradient(circle, rgb(120 178 235 / 9%) 1px, transparent 1px),
-    radial-gradient(ellipse at 50% 45%, rgb(34 94 158 / 16%), transparent 72%);
+    radial-gradient(circle, rgb(125 190 245 / 8%) 1px, transparent 1px),
+    radial-gradient(ellipse at 50% 45%, rgb(35 91 145 / 18%), transparent 72%);
   background-size:
     24px 24px,
     auto;
@@ -68,6 +68,20 @@ summary:focus-visible {
 
 .code-graph-canvas .react-flow__edge-path {
   vector-effect: non-scaling-stroke;
+}
+
+.code-graph-canvas .react-flow__pane {
+  cursor: grab;
+}
+
+.code-graph-canvas .react-flow__pane.dragging {
+  cursor: grabbing;
+}
+
+.code-graph-canvas .react-flow__arrowhead .arrowclosed {
+  stroke: #0a1422 !important;
+  stroke-width: 2.25px;
+  paint-order: stroke;
 }
 
 .code-graph-canvas .react-flow__edges {
@@ -147,27 +161,27 @@ summary:focus-visible {
   align-items: center;
   gap: 9px;
   padding: 6px 9px;
-  border: 1px solid #2b4059;
+  border: 1px solid #2d415a;
   border-radius: 6px;
-  background: #121d2b;
+  background: #111e2d;
   color: #e4e6eb;
 }
 
 .code-node:hover,
 .code-node--selected {
   z-index: 2;
-  border-color: #4c6a89;
-  background: #192a3e;
+  border-color: #557492;
+  background: #17283b;
 }
 
 .code-node--selected {
   z-index: 100;
   width: 224px;
   min-height: 54px;
-  border: 2px solid #8ccaff;
-  outline: 2px solid rgb(140 202 255 / 34%);
+  border: 2px solid #7dd3fc;
+  outline: 2px solid rgb(125 211 252 / 34%);
   outline-offset: 3px;
-  background: #15314d;
+  background: #14324a;
   color: #eff8ff;
   box-shadow: 0 4px 18px rgb(0 0 0 / 38%);
 }
@@ -181,16 +195,45 @@ summary:focus-visible {
 }
 
 .code-node__dot--typescript {
-  background: #4b8fe8;
+  background: #60a5fa;
 }
 
 .code-node__dot--javascript {
-  background: #f7df1e;
+  background: #f2c94c;
 }
 
 .code-node--selected .code-node__dot {
   background: #d8efff;
-  box-shadow: 0 0 0 4px rgb(140 202 255 / 22%);
+  box-shadow: 0 0 0 4px rgb(125 211 252 / 22%);
+}
+
+.code-graph-canvas.is-overview-highlight .code-node {
+  width: 38px;
+  min-height: 38px;
+  justify-content: center;
+  padding: 0;
+  border-color: transparent;
+  border-radius: 50%;
+  background: transparent;
+  box-shadow: none;
+}
+
+.code-graph-canvas.is-overview-highlight .code-node:hover {
+  background: #142338;
+}
+
+.code-graph-canvas.is-overview-highlight .code-node--selected {
+  width: 48px;
+  min-height: 48px;
+  border: 2px solid #7dd3fc;
+  outline: 3px solid rgb(125 211 252 / 28%);
+  outline-offset: 2px;
+  background: #14324a;
+  box-shadow: 0 0 18px rgb(80 185 240 / 24%);
+}
+
+.code-graph-canvas.is-overview-highlight .code-node__label {
+  display: none;
 }
 
 .code-node__label {
@@ -242,16 +285,16 @@ summary:focus-visible {
 
 .code-folder-node:hover,
 .code-folder-node--selected {
-  border-color: #6098c9;
-  background: #1c3550;
+  border-color: #7aa2c8;
+  background: #1b3148;
 }
 
 .code-folder-node--selected {
   z-index: 100;
-  border: 2px solid #8ccaff;
-  outline: 2px solid rgb(140 202 255 / 34%);
+  border: 2px solid #7dd3fc;
+  outline: 2px solid rgb(125 211 252 / 34%);
   outline-offset: 3px;
-  background: #15314d;
+  background: #14324a;
   color: #eff8ff;
 }
 
@@ -304,10 +347,10 @@ summary:focus-visible {
 .code-graph-canvas.is-zoomed-out .code-node--selected {
   width: 46px;
   min-height: 46px;
-  border: 2px solid #8ccaff;
-  outline: 2px solid rgb(140 202 255 / 34%);
+  border: 2px solid #7dd3fc;
+  outline: 2px solid rgb(125 211 252 / 34%);
   outline-offset: 2px;
-  background: #15314d;
+  background: #14324a;
   box-shadow: none;
 }
 
@@ -333,9 +376,9 @@ summary:focus-visible {
 .code-graph-canvas.is-zoomed-out .code-folder-node::before {
   width: 14px;
   height: 14px;
-  border: 2px solid #6098c9;
+  border: 2px solid #7aa2c8;
   border-radius: 50%;
-  background: #1f3e5b;
+  background: #1b3148;
   content: '';
 }
 
@@ -348,8 +391,8 @@ summary:focus-visible {
 .code-graph-canvas.is-zoomed-out .code-folder-node--selected {
   width: 46px;
   min-height: 46px;
-  border: 2px solid #8ccaff;
-  outline: 2px solid rgb(140 202 255 / 34%);
+  border: 2px solid #7dd3fc;
+  outline: 2px solid rgb(125 211 252 / 34%);
   outline-offset: 2px;
-  background: #15314d;
+  background: #14324a;
 }

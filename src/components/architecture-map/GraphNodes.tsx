@@ -15,7 +15,7 @@ export function FileCard({ data, selected }: NodeProps<Node<FileNodeData, 'file'
   return (
     <div
       className={`code-node ${selected ? 'code-node--selected' : ''}`}
-      title={`${data.file.relativePath} | ${degree} resolved imports`}
+      aria-label={`${data.file.relativePath}, ${data.file.language} file, ${degree} resolved imports`}
     >
       <Handle type="target" position={Position.Left} className="code-node__handle" />
       <span
@@ -36,7 +36,7 @@ export function FolderCard({ data, selected }: NodeProps<Node<FolderNodeData, 'f
   return (
     <div
       className={`code-folder-node ${selected ? 'code-folder-node--selected' : ''}`}
-      title={`${data.path}/ | ${data.fileCount.toLocaleString()} files`}
+      aria-label={`${data.path}/ folder, ${data.fileCount.toLocaleString()} files`}
     >
       <Handle type="target" position={Position.Left} className="code-node__handle" />
       <span className="code-folder-node__label">

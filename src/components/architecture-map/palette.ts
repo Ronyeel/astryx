@@ -1,9 +1,11 @@
 export const mapPalette = {
-  typescript: '#4b8fe8',
-  javascript: '#f7df1e',
+  typescript: '#60a5fa',
+  javascript: '#f2c94c',
   // Keep ready for the analyzer's future Rust language support.
-  rust: '#e76f3c',
-  selected: '#8ccaff',
-  folder: '#6098c9',
-  folderEdge: '#355b80',
+  rust: '#e8794f',
+  selected: '#7dd3fc',
+  folder: '#7aa2c8',
+  folderEdge: '#405b78',
+  importEdge: '#526d90',
+  focusedEdge: '#8cd8ff',
 } as const;

@@ -49,7 +49,9 @@ export default function App() {
       return;
     }
 
-    void getAppInfo().catch(() => setRuntimeError('The desktop bridge could not reach local storage.'));
+    void getAppInfo().catch(() =>
+      setRuntimeError('The desktop bridge could not reach local storage.'),
+    );
 
     void listProjects()
       .then(setProjects)
@@ -219,15 +221,22 @@ export default function App() {
                 <button
                   className="rounded border border-border p-1.5 text-muted-foreground hover:bg-card hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
                   type="button"
-                  aria-label={analysisProjectId === activeProject?.id ? 'Scanning project' : 'Scan again'}
-                  title={analysisProjectId === activeProject?.id ? 'Scanning project' : 'Scan again'}
+                  aria-label={
+                    analysisProjectId === activeProject?.id ? 'Scanning project' : 'Scan again'
+                  }
+                  title={
+                    analysisProjectId === activeProject?.id ? 'Scanning project' : 'Scan again'
+                  }
                   onClick={() => void handleAnalyzeProject()}
                   disabled={!activeProject || busy || Boolean(analysisProjectId)}
                 >
                   <RefreshIcon className="h-4 w-4" />
                 </button>
                 {runtimeError && (
-                  <p className="hidden truncate text-xs text-muted-foreground sm:block" role="status">
+                  <p
+                    className="hidden truncate text-xs text-muted-foreground sm:block"
+                    role="status"
+                  >
                     {runtimeError}
                   </p>
                 )}
@@ -235,66 +244,53 @@ export default function App() {
             </>
           ) : (
             <>
-              <p className="text-xs font-medium tracking-[0.24em] text-muted-foreground">
-                LOCAL CODE INTELLIGENCE
-              </p>
-              <div className="mt-4 flex flex-wrap items-end justify-between gap-4">
+              <div className="flex flex-wrap items-center justify-between gap-x-8 gap-y-4">
                 <div>
-                  <h1 className="text-4xl font-semibold tracking-tight">ASTRYX</h1>
-                  <p className="mt-2 text-sm text-muted-foreground">
+                  <p className="text-xs font-medium tracking-[0.2em] text-muted-foreground">
+                    LOCAL CODE INTELLIGENCE
+                  </p>
+                  <h1 className="mt-2 text-3xl font-semibold tracking-tight">ASTRYX</h1>
+                  <p className="mt-1 text-sm text-muted-foreground">
                     Understand your codebase. Keep your code yours.
                   </p>
                 </div>
-                {runtimeError && (
-                  <p className="text-xs text-muted-foreground" role="status">
-                    {runtimeError}
-                  </p>
-                )}
+                <nav
+                  className="flex max-w-full flex-wrap items-center gap-1"
+                  aria-label="Main navigation"
+                >
+                  {workspacePages.map((page) => {
+                    const current = activePage === page.id;
+                    return (
+                      <button
+                        key={page.id}
+                        className={`rounded-md border px-3 py-2 text-sm transition-colors ${
+                          current
+                            ? 'border-border bg-card text-foreground'
+                            : 'border-transparent text-muted-foreground hover:border-border hover:bg-card hover:text-foreground'
+                        } disabled:cursor-not-allowed disabled:opacity-40`}
+                        type="button"
+                        aria-current={current ? 'page' : undefined}
+                        disabled={page.id !== 'projects' && !activeProject}
+                        onClick={() => setActivePage(page.id)}
+                      >
+                        {page.label}
+                      </button>
+                    );
+                  })}
+                </nav>
               </div>
+              {runtimeError && (
+                <p className="mt-3 text-xs text-muted-foreground" role="status">
+                  {runtimeError}
+                </p>
+              )}
             </>
           )}
         </header>
 
         <div
-          className={`grid gap-4 ${activePage === 'map' ? 'mt-3 h-[calc(100dvh-5rem)] min-h-0 grid-cols-1' : 'mt-5 lg:grid-cols-[220px_minmax(0,1fr)] xl:grid-cols-[240px_minmax(0,1fr)]'}`}
+          className={`grid grid-cols-1 gap-4 ${activePage === 'map' ? 'mt-3 h-[calc(100dvh-5rem)] min-h-0' : 'mt-5'}`}
         >
-          <aside className={`self-start ${activePage === 'map' ? 'hidden' : 'lg:sticky lg:top-6'}`}>
-            <p className="px-3 text-xs font-medium uppercase tracking-wide text-muted-foreground">
-              Navigate
-            </p>
-            <nav
-              className="mt-2 flex gap-1 overflow-x-auto lg:flex-col"
-              aria-label="Main navigation"
-            >
-              {workspacePages.map((page) => {
-                const current = activePage === page.id;
-                return (
-                  <button
-                    key={page.id}
-                    className={`min-w-36 rounded-md px-3 py-2.5 text-left transition-colors lg:min-w-0 ${
-                      current
-                        ? 'bg-card text-foreground ring-1 ring-border'
-                        : 'text-muted-foreground hover:bg-card hover:text-foreground'
-                    } disabled:cursor-not-allowed disabled:opacity-40`}
-                    type="button"
-                    aria-current={current ? 'page' : undefined}
-                    disabled={page.id !== 'projects' && !activeProject}
-                    onClick={() => setActivePage(page.id)}
-                  >
-                    <span className="block whitespace-nowrap text-sm font-medium">
-                      {page.label}
-                    </span>
-                  </button>
-                );
-              })}
-            </nav>
-            <div className="mt-5 hidden rounded-md border border-border p-3 lg:block">
-              <p className="truncate text-sm font-medium">
-                {activeProject?.displayName ?? 'None selected'}
-              </p>
-            </div>
-          </aside>
-
           <div
             className={`min-w-0 ${activePage === 'map' ? 'h-full min-h-0 overflow-hidden' : ''}`}
           >
@@ -499,51 +495,51 @@ export default function App() {
                   <div
                     className={`flex flex-wrap items-center gap-3 ${activePage === 'map' ? 'shrink-0 py-2' : 'mt-4 border-t border-border pt-4'}`}
                   >
-                  {activePage !== 'map' && (
-                    <button
-                      className="rounded-md border border-border px-3 py-2 text-sm font-medium hover:bg-border disabled:cursor-not-allowed disabled:opacity-50"
-                      type="button"
-                      onClick={() => void handleAnalyzeProject()}
-                      disabled={Boolean(analysisProjectId) || busy}
-                    >
-                      {analysisProjectId === activeProject.id
-                        ? 'Scanning…'
-                        : analysisHistory.length > 0
-                          ? 'Scan again'
-                          : 'Scan project'}
-                    </button>
-                  )}
-                  {analysisProjectId === activeProject.id && (
-                    <>
-                      <div className="min-w-48 flex-1" role="status" aria-live="polite">
-                        <p className="text-sm text-muted-foreground">
-                          {analysisProgress?.phase === 'parsing'
-                            ? `Scanning ${analysisProgress.processedFiles.toLocaleString()} of ${analysisProgress.totalFiles.toLocaleString()} files | ${analysisProgress.symbolsFound.toLocaleString()} symbols found`
-                            : `Finding source files${analysisProgress?.processedFiles ? ` | ${analysisProgress.processedFiles.toLocaleString()} found` : '…'}`}
-                        </p>
-                        {analysisProgress?.phase === 'parsing' ? (
-                          <progress
-                            className="mt-2 h-1.5 w-full accent-foreground"
-                            max={Math.max(analysisProgress.totalFiles, 1)}
-                            value={analysisProgress.processedFiles}
-                            aria-label="Scan progress"
-                          />
-                        ) : (
-                          <progress
-                            className="mt-2 h-1.5 w-full accent-foreground"
-                            aria-label="Finding source files"
-                          />
-                        )}
-                      </div>
+                    {activePage !== 'map' && (
                       <button
-                        className="rounded-md border border-border px-3 py-2 text-sm text-muted-foreground hover:bg-border"
+                        className="rounded-md border border-border px-3 py-2 text-sm font-medium hover:bg-border disabled:cursor-not-allowed disabled:opacity-50"
                         type="button"
-                        onClick={() => void handleCancelAnalysis()}
+                        onClick={() => void handleAnalyzeProject()}
+                        disabled={Boolean(analysisProjectId) || busy}
                       >
-                        Cancel
+                        {analysisProjectId === activeProject.id
+                          ? 'Scanning…'
+                          : analysisHistory.length > 0
+                            ? 'Scan again'
+                            : 'Scan project'}
                       </button>
-                    </>
-                  )}
+                    )}
+                    {analysisProjectId === activeProject.id && (
+                      <>
+                        <div className="min-w-48 flex-1" role="status" aria-live="polite">
+                          <p className="text-sm text-muted-foreground">
+                            {analysisProgress?.phase === 'parsing'
+                              ? `Scanning ${analysisProgress.processedFiles.toLocaleString()} of ${analysisProgress.totalFiles.toLocaleString()} files | ${analysisProgress.symbolsFound.toLocaleString()} symbols found`
+                              : `Finding source files${analysisProgress?.processedFiles ? ` | ${analysisProgress.processedFiles.toLocaleString()} found` : '…'}`}
+                          </p>
+                          {analysisProgress?.phase === 'parsing' ? (
+                            <progress
+                              className="mt-2 h-1.5 w-full accent-foreground"
+                              max={Math.max(analysisProgress.totalFiles, 1)}
+                              value={analysisProgress.processedFiles}
+                              aria-label="Scan progress"
+                            />
+                          ) : (
+                            <progress
+                              className="mt-2 h-1.5 w-full accent-foreground"
+                              aria-label="Finding source files"
+                            />
+                          )}
+                        </div>
+                        <button
+                          className="rounded-md border border-border px-3 py-2 text-sm text-muted-foreground hover:bg-border"
+                          type="button"
+                          onClick={() => void handleCancelAnalysis()}
+                        >
+                          Cancel
+                        </button>
+                      </>
+                    )}
                   </div>
                 )}
 

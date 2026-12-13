@@ -104,8 +104,7 @@ export function layoutNodes(
       (node) => node.data.kind === 'folder' && node.data.path === focusFolderPath,
     );
     const children = folders.filter(
-      (node) =>
-        node.data.kind === 'folder' && node.data.path.startsWith(`${focusFolderPath}/`),
+      (node) => node.data.kind === 'folder' && node.data.path.startsWith(`${focusFolderPath}/`),
     );
     const neighbors = fileNodes.sort((left, right) => left.id.localeCompare(right.id));
     const filesPerOrbit = 10;
@@ -128,30 +127,32 @@ export function layoutNodes(
     const positionedChildren = children.map((node, index) => ({
       ...node,
       position: {
-        x: (index % columns - (columns - 1) / 2) * 200,
+        x: ((index % columns) - (columns - 1) / 2) * 200,
         y: outerY + 110 + Math.floor(index / columns) * 72,
       },
     }));
 
     return [
       ...positionedFiles,
-      ...(selectedFolder
-        ? [{ ...selectedFolder, position: { x: 0, y: 0 }, zIndex: 100 }]
-        : []),
+      ...(selectedFolder ? [{ ...selectedFolder, position: { x: 0, y: 0 }, zIndex: 100 }] : []),
       ...positionedChildren,
     ];
   }
 
   // A wider phyllotaxis spiral spaces overview cards into a readable constellation.
-  const allNodes = [...folders, ...fileNodes];
   const goldenAngle = Math.PI * (3 - Math.sqrt(5));
-  return allNodes.map((node, index) => ({
+  const folderOffset = Math.min(folderPaths.size, FOLDER_NODE_LIMIT);
+  const positionOnSpiral = (node: MapNode, index: number): MapNode => ({
     ...node,
     position: {
       x: Math.cos(index * goldenAngle) * 160 * Math.sqrt(index + 1),
       y: Math.sin(index * goldenAngle) * 160 * Math.sqrt(index + 1),
     },
-  }));
+  });
+  return [
+    ...folders.map((node, index) => positionOnSpiral(node, index)),
+    ...fileNodes.map((node, index) => positionOnSpiral(node, folderOffset + index)),
+  ];
 }
 
 export function buildContainmentEdges(

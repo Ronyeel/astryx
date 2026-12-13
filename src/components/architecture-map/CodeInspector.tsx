@@ -24,7 +24,10 @@ export function CodeInspector({
   onShowMore: () => void;
   onCollapse?: () => void;
 }) {
-  const visibleLines = useMemo(() => sourceLines.slice(0, visibleLineCount), [sourceLines, visibleLineCount]);
+  const visibleLines = useMemo(
+    () => sourceLines.slice(0, visibleLineCount),
+    [sourceLines, visibleLineCount],
+  );
   const highlightedLines = useMemo(() => highlightCodeLines(visibleLines), [visibleLines]);
   const importLines = new Set(outgoingEdges.map((edge) => edge.line));
 
@@ -61,7 +64,7 @@ export function CodeInspector({
               {source
                 ? `${source.lineCount.toLocaleString()} lines`
                 : formatBytes(selected.sizeBytes)}
-              {' | '}Current local file; it may differ from the saved scan
+              {' | '}Current file; it may differ from the saved scan
             </p>
           </div>
           {sourceLoading ? (
@@ -91,7 +94,10 @@ export function CodeInspector({
                         <span className="select-none text-right text-[#737373]">{lineNumber}</span>
                         <code className="whitespace-pre text-[#d4d4d4]">
                           {highlightedLines[index]?.map((token, tokenIndex) => (
-                            <span className={`code-token-${token.kind}`} key={`${lineNumber}:${tokenIndex}`}>
+                            <span
+                              className={`code-token-${token.kind}`}
+                              key={`${lineNumber}:${tokenIndex}`}
+                            >
                               {token.text}
                             </span>
                           ))}
@@ -134,29 +140,34 @@ export function RelationshipList({
   edges,
   pathKey,
   emptyText,
-  onChoose,
+  selectedRelation,
+  onSelect,
 }: {
   title: string;
   edges: AnalysisGraph['edges'];
   pathKey: 'fromPath' | 'toPath';
   emptyText: string;
-  onChoose: (path: string) => void;
+  selectedRelation: string | null;
+  onSelect: (edge: AnalysisGraph['edges'][number]) => void;
 }) {
   return (
     <div className="mt-4 border-t border-border pt-3">
-      <h5 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-        {title} <span className="ml-1 tabular-nums">{edges.length}</span>
+      <h5 className="text-xs font-medium text-muted-foreground">
+        {title} ({edges.length})
       </h5>
       {edges.length > 0 ? (
         <ul className="mt-2 max-h-32 space-y-1 overflow-auto">
           {edges.map((edge) => {
             const path = edge[pathKey];
+            const relationId = `${edge.fromPath}->${edge.toPath}`;
+            const isSelected = relationId === selectedRelation;
             return (
               <li key={`${path}:${edge.line}`}>
                 <button
-                  className="flex w-full items-start justify-between gap-2 rounded px-1.5 py-1.5 text-left text-xs hover:bg-background"
+                  className={`flex w-full items-start justify-between gap-2 rounded px-1.5 py-1.5 text-left text-xs ${isSelected ? 'bg-sky-950/60 text-sky-100' : 'hover:bg-background'}`}
                   type="button"
-                  onClick={() => onChoose(path)}
+                  onClick={() => onSelect(edge)}
+                  aria-pressed={isSelected}
                   title={path}
                 >
                   <span className="min-w-0 truncate font-mono">{path}</span>
