@@ -151,8 +151,14 @@ export function getAnalysisGraph(
   projectId: string,
   analysisId: string,
   focusPath: string | null = null,
+  nodeLimit = 10_000,
 ): Promise<AnalysisGraph> {
-  return invoke<AnalysisGraph>('get_analysis_graph', { projectId, analysisId, focusPath });
+  return invoke<AnalysisGraph>('get_analysis_graph', {
+    projectId,
+    analysisId,
+    focusPath,
+    nodeLimit,
+  });
 }
 
 export function searchAnalysisFiles(

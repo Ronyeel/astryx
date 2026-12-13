@@ -401,7 +401,7 @@ pub async fn graph(
         return Ok(None);
     };
 
-    let limit = i64::try_from(node_limit.clamp(1, 100)).unwrap_or(100);
+    let limit = i64::try_from(node_limit.clamp(1, 10_000)).unwrap_or(10_000);
     let nodes_query = match focus_path {
         Some(_) => {
             "SELECT file.relative_path, file.language, file.size_bytes,
@@ -497,7 +497,7 @@ pub async fn graph(
         for path in &paths {
             separated.push_bind(*path);
         }
-        separated.push_unseparated(") ORDER BY relative_path, line, id LIMIT 200");
+        separated.push_unseparated(") ORDER BY relative_path, line, id LIMIT 10000");
         query
             .build_query_as::<AnalysisGraphEdge>()
             .fetch_all(pool)

@@ -79,6 +79,8 @@ summary:focus-visible {
 }
 
 .code-graph-canvas .react-flow__controls-button {
+  width: 34px;
+  height: 34px;
   border-bottom-color: var(--border);
   background: #191c22;
   fill: #d0d4dc;
@@ -96,7 +98,7 @@ summary:focus-visible {
 .code-node {
   position: relative;
   display: flex;
-  width: 180px;
+  width: 190px;
   min-height: 42px;
   align-items: center;
   gap: 9px;
@@ -119,6 +121,22 @@ summary:focus-visible {
 
 .code-node--selected {
   border-color: #aab8d2;
+}
+
+.code-node--galaxy {
+  justify-content: center;
+  border-radius: 50%;
+  border-color: transparent;
+  background: transparent;
+}
+
+.code-node--galaxy:hover {
+  border-color: transparent;
+  background: transparent;
+}
+
+.code-node--galaxy .code-node__dot {
+  transform: scale(var(--dot-scale, 1));
 }
 
 .code-node__dot {
@@ -155,16 +173,16 @@ summary:focus-visible {
 }
 
 .code-node__label strong {
-  font-size: 12px;
+  font-size: 14px;
   font-weight: 600;
   line-height: 1.35;
 }
 
 .code-node__label small {
-  max-width: 145px;
+  max-width: 155px;
   color: #a9adb6;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 10px;
+  font-size: 12px;
   line-height: 1.35;
 }
 
@@ -174,4 +192,77 @@ summary:focus-visible {
   border: 0 !important;
   background: #cbd3ea !important;
   opacity: 0 !important;
+}
+
+.code-folder-node {
+  display: flex;
+  width: 170px;
+  min-height: 42px;
+  align-items: center;
+  padding: 6px 9px;
+  border: 1px solid #705d38;
+  border-radius: 6px;
+  background: #29251d;
+  color: #f1dfbd;
+}
+
+.code-folder-node:hover,
+.code-folder-node--selected {
+  border-color: #e2b665;
+  background: #383024;
+}
+
+.code-folder-node__label {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  column-gap: 7px;
+}
+
+.code-folder-node__label > span {
+  grid-row: span 2;
+  color: #e2b665;
+}
+
+.code-folder-node__label strong,
+.code-folder-node__label small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.code-folder-node__label strong {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.code-folder-node__label small {
+  color: #c4b69d;
+  font-size: 10px;
+}
+
+.code-folder-node--galaxy {
+  width: 38px;
+  min-height: 38px;
+  justify-content: center;
+  padding: 0;
+  border-color: transparent;
+  border-radius: 50%;
+  background: transparent;
+}
+
+.code-folder-node--galaxy::before {
+  width: 14px;
+  height: 14px;
+  border: 2px solid #f0bd68;
+  border-radius: 50%;
+  background: #5b4420;
+  content: '';
+}
+
+.code-folder-node--galaxy:hover,
+.code-folder-node--galaxy.code-folder-node--selected {
+  border-color: transparent;
+  background: transparent;
 }

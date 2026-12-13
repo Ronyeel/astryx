@@ -1,4 +1,5 @@
 use std::{
+    io::Read,
     path::{Component, Path, PathBuf},
     sync::Arc,
 };
@@ -206,7 +207,7 @@ pub async fn get_analysis_graph(
         &project_id,
         &analysis_id,
         focus_path.as_deref(),
-        node_limit.unwrap_or(60),
+        node_limit.unwrap_or(10_000),
     )
     .await?
     .ok_or_else(CommandError::analysis_not_found)
@@ -261,15 +262,33 @@ pub async fn get_analysis_source(
         return Err(CommandError::source_not_available());
     }
 
-    let metadata = std::fs::metadata(&canonical).map_err(|_| CommandError::source_not_available())?;
-    if metadata.len() > INSPECTOR_SOURCE_LIMIT {
-        return Err(CommandError::source_too_large());
-    }
-    let content = tauri::async_runtime::spawn_blocking(move || std::fs::read_to_string(canonical))
-        .await
-        .map_err(|_| CommandError::source_read_failed())?
-        .map_err(|_| CommandError::source_read_failed())?;
-    let line_count = content.lines().count().max(usize::from(!content.is_empty()));
+    let content = tauri::async_runtime::spawn_blocking(move || {
+        let file =
+            std::fs::File::open(canonical).map_err(|_| CommandError::source_not_available())?;
+        if file
+            .metadata()
+            .map_err(|_| CommandError::source_not_available())?
+            .len()
+            > INSPECTOR_SOURCE_LIMIT
+        {
+            return Err(CommandError::source_too_large());
+        }
+
+        let mut content = String::new();
+        file.take(INSPECTOR_SOURCE_LIMIT + 1)
+            .read_to_string(&mut content)
+            .map_err(|_| CommandError::source_read_failed())?;
+        if content.len() as u64 > INSPECTOR_SOURCE_LIMIT {
+            return Err(CommandError::source_too_large());
+        }
+        Ok(content)
+    })
+    .await
+    .map_err(|_| CommandError::source_read_failed())??;
+    let line_count = content
+        .lines()
+        .count()
+        .max(usize::from(!content.is_empty()));
 
     Ok(AnalysisSource {
         relative_path,

@@ -17,13 +17,13 @@ const ArchitectureMap = lazy(() => import('@/components/ArchitectureMap'));
 
 type WorkspacePage = 'projects' | 'overview' | 'map' | 'structure' | 'symbols' | 'history';
 
-const workspacePages: { id: WorkspacePage; label: string; description: string }[] = [
-  { id: 'projects', label: 'Projects', description: 'Manage local folders' },
-  { id: 'overview', label: 'Overview', description: 'Scan summary and metrics' },
-  { id: 'map', label: 'Dependency map', description: 'Explore resolved imports' },
-  { id: 'structure', label: 'Structure', description: 'Cycles and scan limits' },
-  { id: 'symbols', label: 'Symbols & files', description: 'Browse extracted symbols' },
-  { id: 'history', label: 'History', description: 'Review previous scans' },
+const workspacePages: { id: WorkspacePage; label: string }[] = [
+  { id: 'projects', label: 'Projects' },
+  { id: 'overview', label: 'Overview' },
+  { id: 'map', label: 'Map' },
+  { id: 'structure', label: 'Structure' },
+  { id: 'symbols', label: 'Files & symbols' },
+  { id: 'history', label: 'History' },
 ];
 
 export default function App() {
@@ -193,14 +193,11 @@ export default function App() {
               <div className="flex min-w-0 items-center gap-4">
                 <h1 className="text-lg font-semibold tracking-tight">ASTRYX</h1>
                 <span className="hidden text-xs text-muted-foreground sm:inline">
-                  Local code intelligence
+                  {activeProject?.displayName ?? 'Local code intelligence'}
                 </span>
               </div>
               <p className="truncate text-xs text-muted-foreground" role="status">
-                {runtimeError ??
-                  (appInfo
-                    ? `${activeProject?.displayName ?? 'Workspace'} · Local storage ${appInfo.storageState}`
-                    : 'Starting ASTRYX…')}
+                {runtimeError ?? (appInfo ? 'Ready · Local only' : 'Starting…')}
               </p>
             </>
           ) : (
@@ -216,10 +213,7 @@ export default function App() {
                   </p>
                 </div>
                 <p className="text-xs text-muted-foreground" role="status">
-                  {runtimeError ??
-                    (appInfo
-                      ? `ASTRYX ready · Local storage ${appInfo.storageState}`
-                      : 'Starting ASTRYX…')}
+                  {runtimeError ?? (appInfo ? 'Ready · Local storage' : 'Starting…')}
                 </p>
               </div>
             </>
@@ -227,15 +221,15 @@ export default function App() {
         </header>
 
         <div
-          className={`grid gap-4 lg:grid-cols-[220px_minmax(0,1fr)] xl:grid-cols-[240px_minmax(0,1fr)] ${activePage === 'map' ? 'mt-3 h-[calc(100dvh-4.25rem)] min-h-0 grid-cols-1' : 'mt-5'}`}
+          className={`grid gap-4 ${activePage === 'map' ? 'mt-3 h-[calc(100dvh-5rem)] min-h-0 grid-cols-1' : 'mt-5 lg:grid-cols-[220px_minmax(0,1fr)] xl:grid-cols-[240px_minmax(0,1fr)]'}`}
         >
           <aside className={`self-start ${activePage === 'map' ? 'hidden' : 'lg:sticky lg:top-6'}`}>
             <p className="px-3 text-xs font-medium uppercase tracking-wide text-muted-foreground">
-              Workspace
+              Navigate
             </p>
             <nav
               className="mt-2 flex gap-1 overflow-x-auto lg:flex-col"
-              aria-label="Workspace pages"
+              aria-label="Main navigation"
             >
               {workspacePages.map((page) => {
                 const current = activePage === page.id;
@@ -249,24 +243,18 @@ export default function App() {
                     } disabled:cursor-not-allowed disabled:opacity-40`}
                     type="button"
                     aria-current={current ? 'page' : undefined}
-                    title={page.description}
+                    disabled={page.id !== 'projects' && !activeProject}
                     onClick={() => setActivePage(page.id)}
                   >
                     <span className="block whitespace-nowrap text-sm font-medium">
                       {page.label}
-                    </span>
-                    <span className="mt-0.5 hidden text-xs text-muted-foreground lg:block">
-                      {page.description}
                     </span>
                   </button>
                 );
               })}
             </nav>
             <div className="mt-5 hidden rounded-md border border-border p-3 lg:block">
-              <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
-                Current project
-              </p>
-              <p className="mt-2 truncate text-sm font-medium">
+              <p className="truncate text-sm font-medium">
                 {activeProject?.displayName ?? 'None selected'}
               </p>
             </div>
@@ -282,24 +270,20 @@ export default function App() {
                 </p>
                 <h2 className="mt-2 text-xl font-semibold">Choose a project to explore</h2>
                 <p className="mt-2 max-w-xl text-sm leading-6 text-muted-foreground">
-                  ASTRYX scans a local folder and keeps its results on this device. Your files are
-                  read for analysis and are never changed by a scan.
+                  Add a local folder to scan it on this device. Your project files are never
+                  changed.
                 </p>
                 <ol className="mt-5 grid gap-3 text-sm sm:grid-cols-3">
                   <OnboardingStep
                     number="1"
                     title="Add a folder"
-                    detail="Choose a project already on your computer."
+                    detail="Choose a local project."
                   />
-                  <OnboardingStep
-                    number="2"
-                    title="Run a scan"
-                    detail="ASTRYX indexes supported source files locally."
-                  />
+                  <OnboardingStep number="2" title="Scan" detail="Index supported source files." />
                   <OnboardingStep
                     number="3"
                     title="Explore"
-                    detail="Review the map, structure checks, and symbols."
+                    detail="Review the map and findings."
                   />
                 </ol>
                 <button
@@ -844,9 +828,9 @@ export default function App() {
                           <button
                             className="shrink-0 rounded border border-border px-2.5 py-1 text-xs text-muted-foreground hover:bg-card hover:text-foreground"
                             type="button"
-                            onClick={() => setActivePage('overview')}
+                            onClick={() => setActivePage(activeProject ? 'overview' : 'projects')}
                           >
-                            Workspace
+                            {activeProject ? 'Workspace' : 'Projects'}
                           </button>
                           <p className="mt-1 text-xs text-muted-foreground">
                             {item.sourceFileCount.toLocaleString()} files ·{' '}
