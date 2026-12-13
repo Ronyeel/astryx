@@ -386,6 +386,7 @@ pub async fn graph(
     project_id: &str,
     analysis_id: &str,
     focus_path: Option<&str>,
+    folder_path: Option<&str>,
     node_limit: usize,
 ) -> Result<Option<AnalysisGraphSnapshot>, CommandError> {
     let record = sqlx::query_as::<_, (i64, i64)>(
@@ -397,13 +398,42 @@ pub async fn graph(
     .fetch_optional(pool)
     .await
     .map_err(|error| CommandError::database("analysis_graph_counts", error))?;
-    let Some((total_nodes, total_edges)) = record else {
+    let Some((mut total_nodes, mut total_edges)) = record else {
         return Ok(None);
     };
 
+    if focus_path.is_none() {
+        if let Some(folder_path) = folder_path {
+            total_nodes = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM analysis_files
+                 WHERE analysis_id = ? AND substr(relative_path, 1, length(?) + 1) = ? || '/'",
+            )
+            .bind(analysis_id)
+            .bind(folder_path)
+            .bind(folder_path)
+            .fetch_one(pool)
+            .await
+            .map_err(|error| CommandError::database("analysis_folder_counts", error))?;
+            total_edges = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM analysis_imports
+                 WHERE analysis_id = ? AND resolution = 'internal'
+                   AND substr(relative_path, 1, length(?) + 1) = ? || '/'
+                   AND substr(target_path, 1, length(?) + 1) = ? || '/'",
+            )
+            .bind(analysis_id)
+            .bind(folder_path)
+            .bind(folder_path)
+            .bind(folder_path)
+            .bind(folder_path)
+            .fetch_one(pool)
+            .await
+            .map_err(|error| CommandError::database("analysis_folder_edges", error))?;
+        }
+    }
+
     let limit = i64::try_from(node_limit.clamp(1, 10_000)).unwrap_or(10_000);
-    let nodes_query = match focus_path {
-        Some(_) => {
+    let nodes_query = match (focus_path, folder_path) {
+        (Some(_), _) => {
             "SELECT file.relative_path, file.language, file.size_bytes,
                 COALESCE(incoming.degree, 0) AS in_degree,
                 COALESCE(outgoing.degree, 0) AS out_degree
@@ -429,7 +459,25 @@ pub async fn graph(
                 (COALESCE(incoming.degree, 0) + COALESCE(outgoing.degree, 0)) DESC,
                 file.relative_path ASC LIMIT ?"
         }
-        None => {
+        (None, Some(_)) => {
+            "SELECT file.relative_path, file.language, file.size_bytes,
+                COALESCE(incoming.degree, 0) AS in_degree,
+                COALESCE(outgoing.degree, 0) AS out_degree
+             FROM analysis_files AS file
+             LEFT JOIN (
+                SELECT target_path, COUNT(*) AS degree FROM analysis_imports
+                WHERE analysis_id = ? AND resolution = 'internal' GROUP BY target_path
+             ) AS incoming ON incoming.target_path = file.relative_path
+             LEFT JOIN (
+                SELECT relative_path, COUNT(*) AS degree FROM analysis_imports
+                WHERE analysis_id = ? AND resolution = 'internal' GROUP BY relative_path
+             ) AS outgoing ON outgoing.relative_path = file.relative_path
+             WHERE file.analysis_id = ?
+               AND substr(file.relative_path, 1, length(?) + 1) = ? || '/'
+             ORDER BY (COALESCE(incoming.degree, 0) + COALESCE(outgoing.degree, 0)) DESC,
+                file.relative_path ASC LIMIT ?"
+        }
+        (None, None) => {
             "SELECT file.relative_path, file.language, file.size_bytes,
                 COALESCE(incoming.degree, 0) AS in_degree,
                 COALESCE(outgoing.degree, 0) AS out_degree
@@ -451,14 +499,20 @@ pub async fn graph(
         .bind(analysis_id)
         .bind(analysis_id)
         .bind(analysis_id);
-    if let Some(focus_path) = focus_path {
-        nodes_query = nodes_query
-            .bind(focus_path)
-            .bind(analysis_id)
-            .bind(focus_path)
-            .bind(analysis_id)
-            .bind(focus_path)
-            .bind(focus_path);
+    match (focus_path, folder_path) {
+        (Some(focus_path), _) => {
+            nodes_query = nodes_query
+                .bind(focus_path)
+                .bind(analysis_id)
+                .bind(focus_path)
+                .bind(analysis_id)
+                .bind(focus_path)
+                .bind(focus_path);
+        }
+        (None, Some(folder_path)) => {
+            nodes_query = nodes_query.bind(folder_path).bind(folder_path);
+        }
+        (None, None) => {}
     }
     let nodes = nodes_query
         .bind(limit)
@@ -670,7 +724,7 @@ mod tests {
             vec![vec!["a.ts".to_owned(), "b.ts".to_owned()]]
         );
 
-        let overview = graph(&pool, "project-1", &saved.id, None, 60)
+        let overview = graph(&pool, "project-1", &saved.id, None, None, 60)
             .await
             .expect("dependency graph should load")
             .expect("saved analysis should exist");
@@ -679,7 +733,7 @@ mod tests {
         assert_eq!(overview.nodes.len(), 2);
         assert_eq!(overview.edges.len(), 2);
 
-        let focused = graph(&pool, "project-1", &saved.id, Some("a.ts"), 60)
+        let focused = graph(&pool, "project-1", &saved.id, Some("a.ts"), None, 60)
             .await
             .expect("focused dependency graph should load")
             .expect("focus file should exist");

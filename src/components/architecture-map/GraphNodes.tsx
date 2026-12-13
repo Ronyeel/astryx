@@ -2,6 +2,7 @@ import type { CSSProperties } from 'react';
 import { Handle, Position, type Node, type NodeProps } from '@xyflow/react';
 import type { FileNodeData, FolderNodeData, MapNodeData } from './types';
 import { FolderIcon } from './Icons';
+import { mapPalette } from './palette';
 
 export function FileCard({ data, selected }: NodeProps<Node<FileNodeData, 'file'>>) {
   const degree = data.file.inDegree + data.file.outDegree;
@@ -14,7 +15,7 @@ export function FileCard({ data, selected }: NodeProps<Node<FileNodeData, 'file'
   return (
     <div
       className={`code-node ${selected ? 'code-node--selected' : ''}`}
-      title={`${data.file.relativePath} · ${degree} resolved imports`}
+      title={`${data.file.relativePath} | ${degree} resolved imports`}
     >
       <Handle type="target" position={Position.Left} className="code-node__handle" />
       <span
@@ -35,7 +36,7 @@ export function FolderCard({ data, selected }: NodeProps<Node<FolderNodeData, 'f
   return (
     <div
       className={`code-folder-node ${selected ? 'code-folder-node--selected' : ''}`}
-      title={`${data.path}/ · ${data.fileCount.toLocaleString()} files`}
+      title={`${data.path}/ | ${data.fileCount.toLocaleString()} files`}
     >
       <Handle type="target" position={Position.Left} className="code-node__handle" />
       <span className="code-folder-node__label">
@@ -52,7 +53,7 @@ export const nodeTypes = { file: FileCard, folder: FolderCard };
 
 export function minimapNodeColor(node: { id: string; data: unknown }, focusedPath: string | null) {
   const data = node.data as MapNodeData;
-  if (data.kind === 'folder') return '#f0bd68';
-  if (focusedPath && node.id === `file:${focusedPath}`) return '#f3d9a4';
-  return data.file.language === 'typescript' ? '#7dd3fc' : '#c4b5fd';
+  if (data.kind === 'folder') return mapPalette.folder;
+  if (focusedPath && node.id === `file:${focusedPath}`) return mapPalette.selected;
+  return data.file.language === 'typescript' ? mapPalette.typescript : mapPalette.javascript;
 }

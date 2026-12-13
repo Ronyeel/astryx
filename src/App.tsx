@@ -11,7 +11,8 @@ import {
   type AnalysisSummary,
   type AnalysisProgressEvent,
 } from '@/lib/analysis';
-import { getAppInfo, isDesktopRuntime, type AppInfo } from '@/lib/tauri';
+import { getAppInfo, isDesktopRuntime } from '@/lib/tauri';
+import { RefreshIcon } from '@/components/architecture-map/Icons';
 
 const ArchitectureMap = lazy(() => import('@/components/ArchitectureMap'));
 
@@ -27,7 +28,6 @@ const workspacePages: { id: WorkspacePage; label: string }[] = [
 ];
 
 export default function App() {
-  const [appInfo, setAppInfo] = useState<AppInfo | null>(null);
   const [runtimeError, setRuntimeError] = useState<string | null>(null);
   const [projects, setProjects] = useState<Project[]>([]);
   const [activeProject, setActiveProject] = useState<Project | null>(null);
@@ -49,9 +49,7 @@ export default function App() {
       return;
     }
 
-    void getAppInfo()
-      .then(setAppInfo)
-      .catch(() => setRuntimeError('The desktop bridge could not reach local storage.'));
+    void getAppInfo().catch(() => setRuntimeError('The desktop bridge could not reach local storage.'));
 
     void listProjects()
       .then(setProjects)
@@ -218,9 +216,21 @@ export default function App() {
                     Projects
                   </button>
                 </nav>
-                <p className="hidden truncate text-xs text-muted-foreground sm:block" role="status">
-                  {runtimeError ?? (appInfo ? 'Ready · Local only' : 'Starting…')}
-                </p>
+                <button
+                  className="rounded border border-border p-1.5 text-muted-foreground hover:bg-card hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
+                  type="button"
+                  aria-label={analysisProjectId === activeProject?.id ? 'Scanning project' : 'Scan again'}
+                  title={analysisProjectId === activeProject?.id ? 'Scanning project' : 'Scan again'}
+                  onClick={() => void handleAnalyzeProject()}
+                  disabled={!activeProject || busy || Boolean(analysisProjectId)}
+                >
+                  <RefreshIcon className="h-4 w-4" />
+                </button>
+                {runtimeError && (
+                  <p className="hidden truncate text-xs text-muted-foreground sm:block" role="status">
+                    {runtimeError}
+                  </p>
+                )}
               </div>
             </>
           ) : (
@@ -235,9 +245,11 @@ export default function App() {
                     Understand your codebase. Keep your code yours.
                   </p>
                 </div>
-                <p className="text-xs text-muted-foreground" role="status">
-                  {runtimeError ?? (appInfo ? 'Ready · Local storage' : 'Starting…')}
-                </p>
+                {runtimeError && (
+                  <p className="text-xs text-muted-foreground" role="status">
+                    {runtimeError}
+                  </p>
+                )}
               </div>
             </>
           )}
@@ -483,28 +495,31 @@ export default function App() {
                       : 'The saved scan could not be loaded. Retry loading the project or run a fresh scan.'}
                   </p>
                 )}
-                <div
-                  className={`flex flex-wrap items-center gap-3 ${activePage === 'map' ? 'shrink-0 border-b border-border py-2' : 'mt-4 border-t border-border pt-4'}`}
-                >
-                  <button
-                    className="rounded-md border border-border px-3 py-2 text-sm font-medium hover:bg-border disabled:cursor-not-allowed disabled:opacity-50"
-                    type="button"
-                    onClick={() => void handleAnalyzeProject()}
-                    disabled={Boolean(analysisProjectId) || busy}
+                {(activePage !== 'map' || analysisProjectId === activeProject.id) && (
+                  <div
+                    className={`flex flex-wrap items-center gap-3 ${activePage === 'map' ? 'shrink-0 py-2' : 'mt-4 border-t border-border pt-4'}`}
                   >
-                    {analysisProjectId === activeProject.id
-                      ? 'Scanning…'
-                      : analysisHistory.length > 0
-                        ? 'Scan again'
-                        : 'Scan project'}
-                  </button>
+                  {activePage !== 'map' && (
+                    <button
+                      className="rounded-md border border-border px-3 py-2 text-sm font-medium hover:bg-border disabled:cursor-not-allowed disabled:opacity-50"
+                      type="button"
+                      onClick={() => void handleAnalyzeProject()}
+                      disabled={Boolean(analysisProjectId) || busy}
+                    >
+                      {analysisProjectId === activeProject.id
+                        ? 'Scanning…'
+                        : analysisHistory.length > 0
+                          ? 'Scan again'
+                          : 'Scan project'}
+                    </button>
+                  )}
                   {analysisProjectId === activeProject.id && (
                     <>
                       <div className="min-w-48 flex-1" role="status" aria-live="polite">
                         <p className="text-sm text-muted-foreground">
                           {analysisProgress?.phase === 'parsing'
-                            ? `Scanning ${analysisProgress.processedFiles.toLocaleString()} of ${analysisProgress.totalFiles.toLocaleString()} files · ${analysisProgress.symbolsFound.toLocaleString()} symbols found`
-                            : `Finding source files${analysisProgress?.processedFiles ? ` · ${analysisProgress.processedFiles.toLocaleString()} found` : '…'}`}
+                            ? `Scanning ${analysisProgress.processedFiles.toLocaleString()} of ${analysisProgress.totalFiles.toLocaleString()} files | ${analysisProgress.symbolsFound.toLocaleString()} symbols found`
+                            : `Finding source files${analysisProgress?.processedFiles ? ` | ${analysisProgress.processedFiles.toLocaleString()} found` : '…'}`}
                         </p>
                         {analysisProgress?.phase === 'parsing' ? (
                           <progress
@@ -529,7 +544,8 @@ export default function App() {
                       </button>
                     </>
                   )}
-                </div>
+                  </div>
+                )}
 
                 {analysisSummary?.projectId === activeProject.id && (
                   <div
@@ -565,13 +581,13 @@ export default function App() {
                         <div className="mt-5 grid gap-3 sm:grid-cols-2">
                           <InfoCard
                             title="Imports"
-                            value={`${analysisSummary.externalImports.toLocaleString()} external · ${analysisSummary.unresolvedLocalImports.toLocaleString()} unresolved`}
+                            value={`${analysisSummary.externalImports.toLocaleString()} external / ${analysisSummary.unresolvedLocalImports.toLocaleString()} unresolved`}
                             detail="Unresolved relative paths can include aliases or package configuration not handled by this scan."
                           />
                           <InfoCard
                             title="Scan completed"
                             value={formatDate(analysisSummary.analyzedAt)}
-                            detail={`${analysisSummary.visitedDirectories.toLocaleString()} directories visited · ${formatBytes(analysisSummary.totalSourceBytes)} inspected`}
+                            detail={`${analysisSummary.visitedDirectories.toLocaleString()} directories visited / ${formatBytes(analysisSummary.totalSourceBytes)} inspected`}
                           />
                         </div>
                         <button
@@ -667,7 +683,7 @@ export default function App() {
                             {(analysisSummary.filesTimedOut > 0 ||
                               analysisSummary.filesUnavailable > 0) && (
                               <li className="px-3 py-3 text-sm">
-                                {analysisSummary.filesTimedOut} file(s) timed out ·{' '}
+                                {analysisSummary.filesTimedOut} file(s) timed out |{' '}
                                 {analysisSummary.filesUnavailable} became unavailable during
                                 scanning.
                               </li>
@@ -860,10 +876,10 @@ export default function App() {
                             {activeProject ? 'Workspace' : 'Projects'}
                           </button>
                           <p className="mt-1 text-xs text-muted-foreground">
-                            {item.sourceFileCount.toLocaleString()} files ·{' '}
-                            {item.symbolCount.toLocaleString()} symbols ·{' '}
-                            {item.internalDependencyCount.toLocaleString()} local links ·{' '}
-                            {item.cycleCount.toLocaleString()} cycles · {item.status}
+                            {item.sourceFileCount.toLocaleString()} files |{' '}
+                            {item.symbolCount.toLocaleString()} symbols |{' '}
+                            {item.internalDependencyCount.toLocaleString()} local links |{' '}
+                            {item.cycleCount.toLocaleString()} cycles | {item.status}
                           </p>
                         </div>
                         <button

@@ -1,5 +1,7 @@
+import { useMemo } from 'react';
 import type { AnalysisGraph, AnalysisGraphNode, AnalysisSource } from '@/lib/analysis';
 import { ChevronIcon } from './Icons';
+import { highlightCodeLines } from './syntax-highlight';
 
 export function CodeInspector({
   selected,
@@ -22,16 +24,17 @@ export function CodeInspector({
   onShowMore: () => void;
   onCollapse?: () => void;
 }) {
-  const visibleLines = sourceLines.slice(0, visibleLineCount);
+  const visibleLines = useMemo(() => sourceLines.slice(0, visibleLineCount), [sourceLines, visibleLineCount]);
+  const highlightedLines = useMemo(() => highlightCodeLines(visibleLines), [visibleLines]);
   const importLines = new Set(outgoingEdges.map((edge) => edge.line));
 
   return (
-    <section className="flex h-full min-h-0 flex-col" aria-label="Code inspector">
-      <header className="flex min-h-11 items-center justify-between gap-2 border-b border-border px-3 pr-4">
+    <section className="flex h-full min-h-0 flex-col bg-black" aria-label="Code inspector">
+      <header className="flex min-h-11 items-center justify-between gap-2 border-b border-[#222] bg-black px-3 pr-4">
         <h4 className="text-sm font-semibold">Code inspector</h4>
         <div className="flex items-center gap-2">
           {selected && (
-            <span className="rounded bg-background px-2 py-1 text-[11px] uppercase tracking-wide text-muted-foreground">
+            <span className="rounded bg-[#111] px-2 py-1 text-[11px] uppercase tracking-wide text-muted-foreground">
               {selected.language === 'typescript' ? 'TS' : 'JS'}
             </span>
           )}
@@ -50,7 +53,7 @@ export function CodeInspector({
       </header>
       {selected ? (
         <>
-          <div className="border-b border-border px-3 py-2">
+          <div className="border-b border-[#222] bg-black px-3 py-2">
             <p className="truncate font-mono text-sm font-medium" title={selected.relativePath}>
               {selected.relativePath}
             </p>
@@ -58,7 +61,7 @@ export function CodeInspector({
               {source
                 ? `${source.lineCount.toLocaleString()} lines`
                 : formatBytes(selected.sizeBytes)}
-              {' · '}Current local file; it may differ from the saved scan
+              {' | '}Current local file; it may differ from the saved scan
             </p>
           </div>
           {sourceLoading ? (
@@ -74,19 +77,26 @@ export function CodeInspector({
             </p>
           ) : source ? (
             <>
-              <div className="min-h-0 flex-1 overflow-auto overscroll-contain bg-[#101216]">
-                <ol className="min-w-max py-2 font-mono text-xs leading-6">
+              <div className="min-h-0 flex-1 overflow-auto overscroll-contain bg-black">
+                <ol className="min-w-max py-2 font-mono text-[13px] leading-6">
                   {visibleLines.map((line, index) => {
                     const lineNumber = index + 1;
                     const isImport =
                       importLines.has(lineNumber) && /^(import|export)\b/.test(line.trim());
                     return (
                       <li
-                        className={`grid grid-cols-[2.75rem_minmax(0,1fr)] gap-2 pr-4 ${isImport ? 'bg-sky-300/10 text-sky-100' : 'text-[#d6d8de]'}`}
+                        className={`grid grid-cols-[2.75rem_minmax(0,1fr)] gap-2 border-l-2 pr-4 ${isImport ? 'border-sky-500 bg-[#0d1a27]' : 'border-transparent'}`}
                         key={lineNumber}
                       >
-                        <span className="select-none text-right text-[#777e8a]">{lineNumber}</span>
-                        <code className="whitespace-pre">{line || ' '}</code>
+                        <span className="select-none text-right text-[#737373]">{lineNumber}</span>
+                        <code className="whitespace-pre text-[#d4d4d4]">
+                          {highlightedLines[index]?.map((token, tokenIndex) => (
+                            <span className={`code-token-${token.kind}`} key={`${lineNumber}:${tokenIndex}`}>
+                              {token.text}
+                            </span>
+                          ))}
+                          {line.length === 0 ? ' ' : null}
+                        </code>
                       </li>
                     );
                   })}
@@ -102,7 +112,7 @@ export function CodeInspector({
                   {source.lineCount.toLocaleString()})
                 </button>
               )}
-              <p className="border-t border-border px-3 py-2 text-xs text-muted-foreground">
+              <p className="border-t border-[#222] bg-black px-3 py-2 text-xs text-muted-foreground">
                 Highlighted lines match resolved imports from the saved scan.
               </p>
             </>

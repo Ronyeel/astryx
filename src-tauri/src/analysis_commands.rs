@@ -200,13 +200,18 @@ pub async fn get_analysis_graph(
     project_id: String,
     analysis_id: String,
     focus_path: Option<String>,
+    folder_path: Option<String>,
     node_limit: Option<usize>,
 ) -> Result<analysis_store::AnalysisGraphSnapshot, CommandError> {
+    if let Some(folder_path) = folder_path.as_deref() {
+        safe_source_path(folder_path)?;
+    }
     analysis_store::graph(
         &state.database,
         &project_id,
         &analysis_id,
         focus_path.as_deref(),
+        folder_path.as_deref(),
         node_limit.unwrap_or(10_000),
     )
     .await?
@@ -234,14 +239,7 @@ pub async fn list_analysis_files(
     offset: usize,
     limit: usize,
 ) -> Result<Vec<analysis_store::AnalysisFileItem>, CommandError> {
-    analysis_store::list_files(
-        &state.database,
-        &project_id,
-        &analysis_id,
-        offset,
-        limit,
-    )
-    .await
+    analysis_store::list_files(&state.database, &project_id, &analysis_id, offset, limit).await
 }
 
 #[tauri::command]

@@ -1,5 +1,5 @@
 import type { Node } from '@xyflow/react';
-import type { AnalysisGraphNode } from '@/lib/analysis';
+import type { AnalysisGraphNode, ScannedFile } from '@/lib/analysis';
 
 export type FileNodeData = {
   kind: 'file';
@@ -17,7 +17,7 @@ export type MapNode = Node<MapNodeData, 'file' | 'folder'>;
 
 export type ExplorerGroup = {
   name: string;
-  files: AnalysisGraphNode[];
+  files: ScannedFile[];
 };
 
 export type LanguageFilter = 'typescript' | 'javascript';

@@ -19,6 +19,24 @@ export function SearchIcon({ className }: IconProps) {
   );
 }
 
+export function RefreshIcon({ className }: IconProps) {
+  return (
+    <svg
+      aria-hidden="true"
+      className={className}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M20 7v5h-5M4 17v-5h5" />
+      <path d="M5.64 9A7 7 0 0 1 17.9 6.1L20 12M4 12l2.1 5.9A7 7 0 0 0 18.36 15" />
+    </svg>
+  );
+}
+
 export function FolderIcon({ className }: IconProps) {
   return (
     <svg

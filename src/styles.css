@@ -55,10 +55,12 @@ summary:focus-visible {
 .code-graph-canvas {
   min-height: 0;
   flex: 1;
-  background-color: #101216;
+  user-select: none;
+  -webkit-user-select: none;
+  background-color: #0b1421;
   background-image:
-    radial-gradient(circle, rgb(148 163 184 / 8%) 1px, transparent 1px),
-    radial-gradient(ellipse at 50% 45%, rgb(56 73 110 / 10%), transparent 72%);
+    radial-gradient(circle, rgb(120 178 235 / 9%) 1px, transparent 1px),
+    radial-gradient(ellipse at 50% 45%, rgb(34 94 158 / 16%), transparent 72%);
   background-size:
     24px 24px,
     auto;
@@ -68,15 +70,50 @@ summary:focus-visible {
   vector-effect: non-scaling-stroke;
 }
 
-.code-graph-canvas .react-flow__node.is-focus-selected .code-node {
-  border-color: #f0bd68;
-  background: #342b1c;
-  box-shadow: 0 0 0 2px rgb(240 189 104 / 24%);
+.code-graph-canvas .react-flow__edges {
+  z-index: 0;
+}
+
+.code-graph-canvas .react-flow__nodes {
+  z-index: 1;
 }
 
 .code-graph-canvas .react-flow__edge-textbg {
-  fill: #0a0e1b;
+  fill: #0b1421;
   fill-opacity: 0.88;
+}
+
+.code-token-keyword {
+  color: #c586c0;
+}
+
+.code-token-string {
+  color: #ce9178;
+}
+
+.code-token-comment {
+  color: #6a9955;
+  font-style: italic;
+}
+
+.code-token-number {
+  color: #b5cea8;
+}
+
+.code-token-type {
+  color: #4ec9b0;
+}
+
+.code-token-function {
+  color: #dcdcaa;
+}
+
+.code-token-constant {
+  color: #4fc1ff;
+}
+
+.code-token-operator {
+  color: #d4d4d4;
 }
 
 .code-graph-canvas .react-flow__controls {
@@ -89,12 +126,12 @@ summary:focus-visible {
   width: 34px;
   height: 34px;
   border-bottom-color: var(--border);
-  background: #191c22;
+  background: #142235;
   fill: #d0d4dc;
 }
 
 .code-graph-canvas .react-flow__controls-button:hover {
-  background: #252932;
+  background: #1e324a;
 }
 
 .code-graph-canvas .react-flow__minimap {
@@ -110,28 +147,28 @@ summary:focus-visible {
   align-items: center;
   gap: 9px;
   padding: 6px 9px;
-  border: 1px solid #373b43;
+  border: 1px solid #2b4059;
   border-radius: 6px;
-  background: #1a1d23;
+  background: #121d2b;
   color: #e4e6eb;
 }
 
 .code-node:hover,
 .code-node--selected {
   z-index: 2;
-  border-color: #777f8e;
-  background: #22262e;
+  border-color: #4c6a89;
+  background: #192a3e;
 }
 
 .code-node--selected {
   z-index: 100;
   width: 224px;
   min-height: 54px;
-  border: 2px solid #f2cc75;
-  outline: 2px solid rgb(242 204 117 / 32%);
+  border: 2px solid #8ccaff;
+  outline: 2px solid rgb(140 202 255 / 34%);
   outline-offset: 3px;
-  background: #3a301e;
-  color: #fff7df;
+  background: #15314d;
+  color: #eff8ff;
   box-shadow: 0 4px 18px rgb(0 0 0 / 38%);
 }
 
@@ -144,16 +181,16 @@ summary:focus-visible {
 }
 
 .code-node__dot--typescript {
-  background: #72b6d9;
+  background: #4b8fe8;
 }
 
 .code-node__dot--javascript {
-  background: #a997cc;
+  background: #f7df1e;
 }
 
 .code-node--selected .code-node__dot {
-  background: #ffe08a;
-  box-shadow: 0 0 0 4px rgb(255 224 138 / 18%);
+  background: #d8efff;
+  box-shadow: 0 0 0 4px rgb(140 202 255 / 22%);
 }
 
 .code-node__label {
@@ -197,16 +234,25 @@ summary:focus-visible {
   min-height: 42px;
   align-items: center;
   padding: 6px 9px;
-  border: 1px solid #705d38;
+  border: 1px solid #365a7c;
   border-radius: 6px;
-  background: #29251d;
-  color: #f1dfbd;
+  background: #142338;
+  color: #d9ebfb;
 }
 
 .code-folder-node:hover,
 .code-folder-node--selected {
-  border-color: #e2b665;
-  background: #383024;
+  border-color: #6098c9;
+  background: #1c3550;
+}
+
+.code-folder-node--selected {
+  z-index: 100;
+  border: 2px solid #8ccaff;
+  outline: 2px solid rgb(140 202 255 / 34%);
+  outline-offset: 3px;
+  background: #15314d;
+  color: #eff8ff;
 }
 
 .code-folder-node__label {
@@ -219,7 +265,7 @@ summary:focus-visible {
 
 .code-folder-node__label > span {
   grid-row: span 2;
-  color: #e2b665;
+  color: #79b9f0;
 }
 
 .code-folder-node__label strong,
@@ -235,7 +281,7 @@ summary:focus-visible {
 }
 
 .code-folder-node__label small {
-  color: #c4b69d;
+  color: #abc5dc;
   font-size: 10px;
 }
 
@@ -258,10 +304,10 @@ summary:focus-visible {
 .code-graph-canvas.is-zoomed-out .code-node--selected {
   width: 46px;
   min-height: 46px;
-  border: 2px solid #f2cc75;
-  outline: 2px solid rgb(242 204 117 / 32%);
+  border: 2px solid #8ccaff;
+  outline: 2px solid rgb(140 202 255 / 34%);
   outline-offset: 2px;
-  background: #3a301e;
+  background: #15314d;
   box-shadow: none;
 }
 
@@ -287,9 +333,9 @@ summary:focus-visible {
 .code-graph-canvas.is-zoomed-out .code-folder-node::before {
   width: 14px;
   height: 14px;
-  border: 2px solid #f0bd68;
+  border: 2px solid #6098c9;
   border-radius: 50%;
-  background: #5b4420;
+  background: #1f3e5b;
   content: '';
 }
 
@@ -297,4 +343,13 @@ summary:focus-visible {
 .code-graph-canvas.is-zoomed-out .code-folder-node--selected {
   border-color: transparent;
   background: transparent;
+}
+
+.code-graph-canvas.is-zoomed-out .code-folder-node--selected {
+  width: 46px;
+  min-height: 46px;
+  border: 2px solid #8ccaff;
+  outline: 2px solid rgb(140 202 255 / 34%);
+  outline-offset: 2px;
+  background: #15314d;
 }

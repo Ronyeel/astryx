@@ -33,6 +33,7 @@ import { CodeInspector, MapCount, RelationshipList, formatBytes } from './CodeIn
 import { buildContainmentEdges, fileNodeId, groupFiles, layoutNodes } from './graph-model';
 import { minimapNodeColor, nodeTypes } from './GraphNodes';
 import { ChevronIcon, SearchIcon } from './Icons';
+import { mapPalette } from './palette';
 import type { ExplorerTab, LanguageFilter, MapNode, WorkspacePane } from './types';
 
 type ResizablePane = 'explorer' | 'inspector' | 'details';
@@ -56,6 +57,8 @@ export default function ArchitectureMap({
   const [explorerHasMore, setExplorerHasMore] = useState(false);
   const [explorerLoadingMore, setExplorerLoadingMore] = useState(false);
   const [focusedGraph, setFocusedGraph] = useState<AnalysisGraph | null>(null);
+  const [folderGraph, setFolderGraph] = useState<AnalysisGraph | null>(null);
+  const [folderLoading, setFolderLoading] = useState(false);
   const [focusedPath, setFocusedPath] = useState<string | null>(null);
   const [selected, setSelected] = useState<AnalysisGraphNode | null>(null);
   const [selectedFolder, setSelectedFolder] = useState<string | null>(null);
@@ -98,20 +101,23 @@ export default function ArchitectureMap({
   const flowInstanceRef = useRef<ReactFlowInstance<MapNode, Edge> | null>(null);
   const zoomedOutRef = useRef<boolean | null>(null);
   const dotScaleRef = useRef(-1);
-  const setGraphZoomMode = useCallback((zoom: number) => {
-    const canvas = graphCanvasRef.current;
-    if (!canvas) return;
-    const zoomedOut = zoom < 0.42;
-    if (zoomedOutRef.current !== zoomedOut) {
-      canvas.classList.toggle('is-zoomed-out', zoomedOut);
-      zoomedOutRef.current = zoomedOut;
-    }
-    const dotScale = Math.min(5, 0.45 / Math.max(zoom, 0.02));
-    if (Math.abs(dotScaleRef.current - dotScale) >= 0.15) {
-      canvas.style.setProperty('--dot-scale', String(dotScale));
-      dotScaleRef.current = dotScale;
-    }
-  }, []);
+  const setGraphZoomMode = useCallback(
+    (zoom: number) => {
+      const canvas = graphCanvasRef.current;
+      if (!canvas) return;
+      const zoomedOut = zoom < (focusedPath || selectedFolder ? 0.42 : 0.82);
+      if (zoomedOutRef.current !== zoomedOut) {
+        canvas.classList.toggle('is-zoomed-out', zoomedOut);
+        zoomedOutRef.current = zoomedOut;
+      }
+      const dotScale = Math.min(5, 0.45 / Math.max(zoom, 0.02));
+      if (Math.abs(dotScaleRef.current - dotScale) >= 0.15) {
+        canvas.style.setProperty('--dot-scale', String(dotScale));
+        dotScaleRef.current = dotScale;
+      }
+    },
+    [focusedPath, selectedFolder],
+  );
   const paneResizeRef = useRef<{
     pane: ResizablePane;
     startX: number;
@@ -175,9 +181,11 @@ export default function ArchitectureMap({
     const requestId = ++graphRequestId.current;
     focusedGraphRequestId.current += 1;
     setLoading(true);
+    setFolderLoading(false);
     setExplorerLoadingMore(false);
     setError(null);
     setFocusedGraph(null);
+    setFolderGraph(null);
     try {
       const isSmallViewport = window.matchMedia('(max-width: 1279px)').matches;
       const [next, firstFilePage] = await Promise.all([
@@ -187,13 +195,15 @@ export default function ArchitectureMap({
           null,
           isSmallViewport ? SMALL_OVERVIEW_NODE_LIMIT : OVERVIEW_NODE_LIMIT,
         ),
-        listAnalysisFiles(projectId, analysisId, 0, EXPLORER_PAGE_SIZE),
+        listAnalysisFiles(projectId, analysisId, 0, EXPLORER_PAGE_SIZE).catch(() => null),
       ]);
       if (requestId !== graphRequestId.current) return;
       setGraph(next);
-      setExplorerFiles(firstFilePage);
-      setExplorerHasMore(firstFilePage.length === EXPLORER_PAGE_SIZE);
+      setExplorerFiles(firstFilePage ?? []);
+      setExplorerHasMore(firstFilePage?.length === EXPLORER_PAGE_SIZE);
+      if (!firstFilePage) setError('The repository file list could not be loaded.');
       setFocusedGraph(null);
+      setFolderGraph(null);
       setFocusedPath(null);
       setSelectedFolder(null);
       setSelected(null);
@@ -268,8 +278,20 @@ export default function ArchitectureMap({
     };
   }, [analysisId, projectId, selected]);
 
-  const activeGraph = focusedPath && focusedGraph ? focusedGraph : graph;
+  const activeGraph = selectedFolder && folderGraph
+    ? folderGraph
+    : focusedPath && focusedGraph
+      ? focusedGraph
+      : graph;
   const focusedPaths = useMemo(() => {
+    if (selectedFolder) {
+      const prefix = `${selectedFolder}/`;
+      return new Set(
+        (activeGraph?.nodes ?? [])
+          .filter((file) => file.relativePath.startsWith(prefix))
+          .map((file) => file.relativePath),
+      );
+    }
     if (!focusedPath) return null;
     const paths = new Set([focusedPath]);
     for (const edge of activeGraph?.edges ?? []) {
@@ -277,16 +299,20 @@ export default function ArchitectureMap({
       else if (edge.toPath === focusedPath) paths.add(edge.fromPath);
     }
     return paths;
-  }, [activeGraph, focusedPath]);
+  }, [activeGraph, focusedPath, selectedFolder]);
   const filteredFiles = useMemo(() => {
     const files = (activeGraph?.nodes ?? []).filter((file) => languageFilter.has(file.language));
+    if (selectedFolder) {
+      const prefix = `${selectedFolder}/`;
+      return files.filter((file) => file.relativePath.startsWith(prefix));
+    }
     if (!focusedPath || !focusedPaths) return files;
     const connected = files.filter((file) => focusedPaths.has(file.relativePath));
     if (!connected.some((file) => file.relativePath === focusedPath) && selected) {
       connected.unshift(selected);
     }
     return connected;
-  }, [activeGraph, focusedPath, focusedPaths, languageFilter, selected]);
+  }, [activeGraph, focusedPath, focusedPaths, languageFilter, selected, selectedFolder]);
   const focusedFolders = useMemo(() => {
     if (!focusedPaths) return null;
     const folders = new Set<string>();
@@ -300,34 +326,50 @@ export default function ArchitectureMap({
   }, [focusedPaths]);
   const nodes = useMemo(() => {
     const focusedFolderPaths = focusedFolders ?? new Set<string>();
-    return layoutNodes(filteredFiles, showFolders, focusedPath).map((node) => {
+    return layoutNodes(filteredFiles, showFolders, focusedPath, selectedFolder).map((node) => {
+      const displayNode =
+        node.data.kind === 'folder' && node.data.path === selectedFolder && folderGraph
+          ? {
+              ...node,
+              data: { ...node.data, fileCount: folderGraph.totalNodes },
+            }
+          : node;
       const isFocused =
-        node.data.kind === 'file'
-          ? (focusedPaths?.has(node.data.file.relativePath) ?? false)
-          : focusedFolderPaths.has(node.data.path);
-      const isSelected = node.data.kind === 'file' && node.data.file.relativePath === focusedPath;
+        displayNode.data.kind === 'file'
+          ? (focusedPaths?.has(displayNode.data.file.relativePath) ?? false)
+          : focusedFolderPaths.has(displayNode.data.path);
+      const isSelected = displayNode.data.kind === 'file'
+        ? displayNode.data.file.relativePath === focusedPath
+        : displayNode.data.path === selectedFolder;
       return {
-        ...node,
+        ...displayNode,
         selected: isSelected,
-        zIndex: isSelected ? 100 : node.zIndex,
-        className: focusedPath
+        zIndex: isSelected ? 100 : 10,
+        className: (focusedPath || selectedFolder)
           ? isFocused
             ? 'is-focus-related'
             : 'is-focus-unrelated'
           : undefined,
-        ...(isSelected ? { className: 'is-focus-related is-focus-selected' } : {}),
+        ...(isSelected
+          ? {
+              className: displayNode.data.kind === 'folder'
+                ? 'is-focus-related is-folder-selected'
+                : 'is-focus-related is-focus-selected',
+            }
+          : {}),
       };
     });
-  }, [filteredFiles, focusedFolders, focusedPath, focusedPaths, showFolders]);
+  }, [filteredFiles, focusedFolders, focusedPath, focusedPaths, folderGraph, selectedFolder, showFolders]);
   useEffect(() => {
     const flow = flowInstanceRef.current;
     if (!flow || loading || nodes.length === 0) return;
+    const hasFocus = Boolean(focusedPath || selectedFolder);
     void flow.fitView({
-      nodes: focusedPath ? nodes.map((node) => ({ id: node.id })) : undefined,
-      padding: focusedPath ? 0.2 : 0.12,
+      nodes: hasFocus ? nodes.map((node) => ({ id: node.id })) : undefined,
+      padding: hasFocus ? 0.2 : 0.12,
       duration: 0,
     });
-  }, [focusedPath, loading, nodes]);
+  }, [focusedPath, loading, nodes, selectedFolder]);
   const folderCount = useMemo(
     () => nodes.reduce((count, node) => count + Number(node.data.kind === 'folder'), 0),
     [nodes],
@@ -348,9 +390,11 @@ export default function ArchitectureMap({
   const selectedFolderFiles = useMemo(
     () =>
       selectedFolder
-        ? explorerFiles.filter((file) => file.relativePath.startsWith(`${selectedFolder}/`))
+        ? (activeGraph?.nodes ?? []).filter((file) =>
+            file.relativePath.startsWith(`${selectedFolder}/`),
+          )
         : [],
-    [explorerFiles, selectedFolder],
+    [activeGraph, selectedFolder],
   );
   const containmentEdges = useMemo(
     () => buildContainmentEdges(nodes, showContains, focusedFolders, focusedPaths),
@@ -383,14 +427,16 @@ export default function ArchitectureMap({
     );
     const importEdges: Edge[] = displayedRelations.map((edge) => {
       const sourceFile = filesByPath.get(edge.fromPath);
-      const color = sourceFile?.language === 'typescript' ? '#7dd3fc' : '#c4b5fd';
-      const isFocused = Boolean(focusedPath);
+      const color =
+        sourceFile?.language === 'typescript' ? mapPalette.typescript : mapPalette.javascript;
+      const isFocused = Boolean(focusedPath || selectedFolder);
       return {
         id: `${edge.fromPath}->${edge.toPath}`,
         source: fileNodeId(edge.fromPath),
         target: fileNodeId(edge.toPath),
         type: 'default',
-        markerEnd: { type: MarkerType.ArrowClosed, color, width: 12, height: 12 },
+        zIndex: 0,
+        markerEnd: { type: MarkerType.ArrowClosed, color, width: 9, height: 9 },
         style: {
           stroke: color,
           strokeWidth: isFocused ? 2.2 : 1,
@@ -411,6 +457,7 @@ export default function ArchitectureMap({
     filesByPath,
     focusedPath,
     isSmallMap,
+    selectedFolder,
     showImports,
     visiblePaths,
   ]);
@@ -444,12 +491,7 @@ export default function ArchitectureMap({
     const offset = explorerFiles.length;
     setExplorerLoadingMore(true);
     try {
-      const nextPage = await listAnalysisFiles(
-        projectId,
-        analysisId,
-        offset,
-        EXPLORER_PAGE_SIZE,
-      );
+      const nextPage = await listAnalysisFiles(projectId, analysisId, offset, EXPLORER_PAGE_SIZE);
       if (requestId !== graphRequestId.current) return;
       setExplorerFiles((current) =>
         current.length === offset ? [...current, ...nextPage] : current,
@@ -491,6 +533,10 @@ export default function ArchitectureMap({
   const chooseFile = (path: string, language?: LanguageFilter) => {
     focusedGraphRequestId.current += 1;
     setFocusedGraph(null);
+    setFolderGraph(null);
+    setFolderLoading(false);
+    setFolderGraph(null);
+    setFolderLoading(false);
     searchRequestId.current += 1;
     setResults([]);
     setQuery('');
@@ -530,17 +576,39 @@ export default function ArchitectureMap({
   const showOverview = () => {
     focusedGraphRequestId.current += 1;
     setFocusedGraph(null);
+    setFolderGraph(null);
+    setFolderLoading(false);
     setFocusedPath(null);
     setSelected(null);
     setSelectedFolder(null);
   };
 
   const chooseFolder = (path: string) => {
-    focusedGraphRequestId.current += 1;
+    const requestId = ++focusedGraphRequestId.current;
+    setError(null);
     setFocusedGraph(null);
+    setFolderGraph(null);
+    setFolderLoading(true);
     setFocusedPath(null);
     setSelected(null);
     setSelectedFolder(path);
+    if (window.matchMedia('(max-width: 1279px)').matches) setWorkspacePane('details');
+
+    const nodeLimit = window.matchMedia('(max-width: 1279px)').matches
+      ? SMALL_OVERVIEW_NODE_LIMIT
+      : OVERVIEW_NODE_LIMIT;
+    void getAnalysisGraph(projectId, analysisId, null, nodeLimit, path)
+      .then((nextFolderGraph) => {
+        if (requestId === focusedGraphRequestId.current) setFolderGraph(nextFolderGraph);
+      })
+      .catch(() => {
+        if (requestId === focusedGraphRequestId.current) {
+          setError('Folder contents could not be loaded. Showing files from the current map.');
+        }
+      })
+      .finally(() => {
+        if (requestId === focusedGraphRequestId.current) setFolderLoading(false);
+      });
   };
 
   return (
@@ -678,7 +746,11 @@ export default function ArchitectureMap({
               >
                 <span>All supported files</span>
                 <span
-                  className={`h-2 w-2 rounded-full ${languageFilter.size === 2 ? 'bg-sky-300' : 'bg-border'}`}
+                  className="h-2 w-2 rounded-full"
+                  style={{
+                    backgroundColor:
+                      languageFilter.size === 2 ? mapPalette.typescript : 'var(--border)',
+                  }}
                 />
               </button>
               {(['typescript', 'javascript'] as const).map((language) => (
@@ -688,7 +760,11 @@ export default function ArchitectureMap({
                 >
                   <span className="flex items-center gap-2">
                     <span
-                      className={`h-2 w-2 rounded-full ${language === 'typescript' ? 'bg-sky-300' : 'bg-violet-300'}`}
+                      className="h-2 w-2 rounded-full"
+                      style={{
+                        backgroundColor:
+                          language === 'typescript' ? mapPalette.typescript : mapPalette.javascript,
+                      }}
                     />
                     {language === 'typescript' ? 'TypeScript' : 'JavaScript'}
                   </span>
@@ -712,7 +788,10 @@ export default function ArchitectureMap({
               ))}
               <label className="mt-1 flex cursor-pointer items-center justify-between rounded px-2 py-2.5 text-sm text-muted-foreground hover:bg-background hover:text-foreground">
                 <span className="flex items-center gap-2">
-                  <span className="h-3 w-3 rounded-sm border border-amber-300" />
+                  <span
+                    className="h-3 w-3 rounded-sm border"
+                    style={{ borderColor: mapPalette.folder }}
+                  />
                   Folders
                 </span>
                 <input
@@ -788,7 +867,7 @@ export default function ArchitectureMap({
                             {file.relativePath}
                           </span>
                           <span className="mt-1 block text-[11px] text-muted-foreground">
-                            {file.language} · {formatBytes(file.sizeBytes)}
+                            {file.language} | {formatBytes(file.sizeBytes)}
                           </span>
                         </button>
                       </li>
@@ -836,14 +915,17 @@ export default function ArchitectureMap({
                               title={file.relativePath}
                             >
                               <span
-                                className={`h-2 w-2 shrink-0 rounded-full ${file.language === 'typescript' ? 'bg-sky-300' : 'bg-violet-300'}`}
+                                className="h-2 w-2 shrink-0 rounded-full"
+                                style={{
+                                  backgroundColor:
+                                    file.language === 'typescript'
+                                      ? mapPalette.typescript
+                                      : mapPalette.javascript,
+                                }}
                                 aria-hidden="true"
                               />
                               <span className="min-w-0 flex-1 truncate font-mono">
                                 {file.relativePath.split('/').at(-1)}
-                              </span>
-                              <span className="shrink-0 tabular-nums text-[11px]">
-                                {file.inDegree + file.outDegree}
                               </span>
                             </button>
                           </li>
@@ -898,19 +980,21 @@ export default function ArchitectureMap({
             <div className="flex items-center gap-3 text-xs text-muted-foreground">
               <span>
                 {filteredFiles.length.toLocaleString()}
-                {!focusedPath && graph && filteredFiles.length < graph.totalNodes
-                  ? ` of ${graph.totalNodes.toLocaleString()}`
-                  : ''}{' '}
-                files · {folderCount.toLocaleString()} folders
-                {!focusedPath && graph && graph.totalNodes > filteredFiles.length && (
-                  <span className="ml-2">· overview limited for performance</span>
+                {selectedFolder && folderGraph
+                  ? ` of ${folderGraph.totalNodes.toLocaleString()}`
+                  : !focusedPath && !selectedFolder && graph && filteredFiles.length < graph.totalNodes
+                    ? ` of ${graph.totalNodes.toLocaleString()}`
+                    : ''}{' '}
+                {selectedFolder ? 'files in folder' : 'files'} | {folderCount.toLocaleString()} folders
+                {!focusedPath && !selectedFolder && graph && graph.totalNodes > filteredFiles.length && (
+                  <span className="ml-2">Overview limited for performance</span>
                 )}
               </span>
               <span className="text-border">/</span>
               <span>{edges.length.toLocaleString()} file links shown</span>
             </div>
             <div className="flex items-center gap-1">
-              {focusedPath && (
+              {(focusedPath || selectedFolder) && (
                 <button
                   type="button"
                   onClick={showOverview}
@@ -949,11 +1033,11 @@ export default function ArchitectureMap({
             </div>
           </div>
           <div
-            className={`code-graph-canvas relative min-h-0 flex-1 ${focusedPath ? 'has-file-focus' : ''}`}
+            className={`code-graph-canvas relative min-h-0 flex-1 ${focusedPath || selectedFolder ? 'has-file-focus' : ''}`}
             ref={graphCanvasRef}
             aria-label="Interactive file dependency graph"
           >
-            {loading && (
+            {(loading || folderLoading) && (
               <div
                 className="absolute inset-0 z-10 grid place-items-center bg-background/80 text-sm text-muted-foreground"
                 role="status"
@@ -963,8 +1047,10 @@ export default function ArchitectureMap({
             )}
             {!loading && nodes.length === 0 ? (
               <div className="grid h-full place-items-center px-8 text-center text-sm text-muted-foreground">
-                {focusedPath
-                  ? 'No connected files were found for this selection.'
+                  {selectedFolder
+                    ? 'This folder contains no supported files in the current scan.'
+                    : focusedPath
+                      ? 'No connected files were found for this selection.'
                   : 'This scan contains no supported source files to display.'}
               </div>
             ) : (
@@ -976,6 +1062,10 @@ export default function ArchitectureMap({
                 maxZoom={2.4}
                 nodesDraggable={false}
                 nodesConnectable={false}
+                elementsSelectable
+                selectionOnDrag={false}
+                selectNodesOnDrag={false}
+                panOnDrag
                 edgesFocusable={false}
                 edgesReconnectable={false}
                 onlyRenderVisibleElements
@@ -996,12 +1086,12 @@ export default function ArchitectureMap({
                 proOptions={{ hideAttribution: true }}
               >
                 <Controls showInteractive={false} />
-                {!focusedPath && !isSmallMap && nodes.length <= 600 && (
+                {!focusedPath && !selectedFolder && !isSmallMap && nodes.length <= 600 && (
                   <MiniMap
                     pannable
                     zoomable
                     nodeColor={(node) => minimapNodeColor(node, focusedPath)}
-                    maskColor="rgb(10 11 13 / 70%)"
+                    maskColor="rgb(7 15 26 / 78%)"
                     className="!bg-card"
                   />
                 )}
@@ -1045,9 +1135,15 @@ export default function ArchitectureMap({
                     {selectedFolder}/
                   </p>
                   <p className="mt-2 text-sm text-muted-foreground">
-                    {selectedFolderFiles.length.toLocaleString()} files in this folder and its
-                    subfolders
+                    {selectedFolderFiles.length.toLocaleString()}
+                    {folderGraph && ` of ${folderGraph.totalNodes.toLocaleString()}`} files shown
+                    in this folder.
                   </p>
+                  <dl className="mt-3 space-y-2 border-t border-border pt-3 text-sm">
+                    <MapCount label="Files in folder" value={folderGraph?.totalNodes ?? selectedFolderFiles.length} />
+                    <MapCount label="Internal links" value={folderGraph?.totalEdges ?? 0} />
+                    <MapCount label="Visible folders" value={folderCount} />
+                  </dl>
                   <ul className="mt-3 max-h-72 space-y-1 overflow-auto border-t border-border pt-3">
                     {selectedFolderFiles.slice(0, 100).map((file) => (
                       <li key={file.relativePath}>
@@ -1070,9 +1166,15 @@ export default function ArchitectureMap({
                   </p>
                   <p className="mt-2 inline-flex items-center gap-2 text-sm text-muted-foreground">
                     <span
-                      className={`h-2 w-2 rounded-full ${selected.language === 'typescript' ? 'bg-sky-300' : 'bg-violet-300'}`}
+                      className="h-2 w-2 rounded-full"
+                      style={{
+                        backgroundColor:
+                          selected.language === 'typescript'
+                            ? mapPalette.typescript
+                            : mapPalette.javascript,
+                      }}
                     />
-                    {selected.language} · {formatBytes(selected.sizeBytes)}
+                    {selected.language} | {formatBytes(selected.sizeBytes)}
                   </p>
                   <dl className="mt-4 space-y-2 border-t border-border pt-3 text-sm">
                     <MapCount label="Source lines" value={source?.lineCount ?? 0} />
@@ -1130,13 +1232,25 @@ export default function ArchitectureMap({
               </h4>
               <ul className="mt-3 space-y-2 text-sm">
                 <li className="flex items-center gap-2">
-                  <span className="h-2.5 w-2.5 rounded-full bg-sky-300" /> TypeScript file
+                  <span
+                    className="h-2.5 w-2.5 rounded-full"
+                    style={{ backgroundColor: mapPalette.typescript }}
+                  />{' '}
+                  TypeScript file
                 </li>
                 <li className="flex items-center gap-2">
-                  <span className="h-2.5 w-2.5 rounded-full bg-violet-300" /> JavaScript file
+                  <span
+                    className="h-2.5 w-2.5 rounded-full"
+                    style={{ backgroundColor: mapPalette.javascript }}
+                  />{' '}
+                  JavaScript file
                 </li>
                 <li className="flex items-center gap-2">
-                  <span className="h-2.5 w-2.5 rounded-sm border border-amber-300" /> Folder
+                  <span
+                    className="h-2.5 w-2.5 rounded-sm border"
+                    style={{ borderColor: mapPalette.folder }}
+                  />{' '}
+                  Folder
                 </li>
                 <li className="pt-1 text-muted-foreground">
                   Arrow direction shows which file imports the other.
@@ -1150,10 +1264,9 @@ export default function ArchitectureMap({
               </summary>
               <p className="mt-3 text-sm leading-5 text-muted-foreground">
                 A line appears only when ASTRYX resolved a local import in the scan. External
-                package imports and unresolved paths are not shown as file connections. The map
-                draws at most 10,000 files, 3,000 folders, and 2,500 overview import links to stay
-                responsive; searching can bring another file and its saved neighbors into view.
-                Select a file to see its direct links and open its local source.
+                package imports and unresolved paths are not shown as file connections. The overview
+                adjusts its visible graph size to keep the map responsive; search can find other
+                repository files. Select one to see its direct connections and local source.
               </p>
             </details>
           </div>
