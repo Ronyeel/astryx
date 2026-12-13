@@ -22,6 +22,7 @@ import '@xyflow/react/dist/style.css';
 import {
   getAnalysisSource,
   getAnalysisGraph,
+  listAnalysisFiles,
   searchAnalysisFiles,
   type AnalysisGraph,
   type AnalysisGraphNode,
@@ -31,15 +32,17 @@ import {
 import { CodeInspector, MapCount, RelationshipList, formatBytes } from './CodeInspector';
 import { buildContainmentEdges, fileNodeId, groupFiles, layoutNodes } from './graph-model';
 import { minimapNodeColor, nodeTypes } from './GraphNodes';
-import { SearchIcon } from './Icons';
+import { ChevronIcon, SearchIcon } from './Icons';
 import type { ExplorerTab, LanguageFilter, MapNode, WorkspacePane } from './types';
 
 type ResizablePane = 'explorer' | 'inspector' | 'details';
-const OVERVIEW_NODE_LIMIT = 10_000;
-const OVERVIEW_EDGE_LIMIT = 2_500;
-const FOCUSED_NODE_LIMIT = 2_000;
-const FOCUSED_EDGE_LIMIT = 2_500;
-const EXPLORER_FILE_LIMIT = 200;
+const OVERVIEW_NODE_LIMIT = 2_500;
+const SMALL_OVERVIEW_NODE_LIMIT = 750;
+const OVERVIEW_EDGE_LIMIT = 1_500;
+const SMALL_OVERVIEW_EDGE_LIMIT = 500;
+const FOCUSED_NODE_LIMIT = 800;
+const FOCUSED_EDGE_LIMIT = 1_200;
+const EXPLORER_PAGE_SIZE = 200;
 
 export default function ArchitectureMap({
   projectId,
@@ -49,6 +52,9 @@ export default function ArchitectureMap({
   analysisId: string;
 }) {
   const [graph, setGraph] = useState<AnalysisGraph | null>(null);
+  const [explorerFiles, setExplorerFiles] = useState<ScannedFile[]>([]);
+  const [explorerHasMore, setExplorerHasMore] = useState(false);
+  const [explorerLoadingMore, setExplorerLoadingMore] = useState(false);
   const [focusedGraph, setFocusedGraph] = useState<AnalysisGraph | null>(null);
   const [focusedPath, setFocusedPath] = useState<string | null>(null);
   const [selected, setSelected] = useState<AnalysisGraphNode | null>(null);
@@ -78,6 +84,7 @@ export default function ArchitectureMap({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [headerSearchTarget, setHeaderSearchTarget] = useState<HTMLElement | null>(null);
+  const [isSmallMap, setIsSmallMap] = useState(false);
   const sourceLines = useMemo(() => {
     if (!source?.content) return [];
     const lines = source.content.split(/\r?\n/);
@@ -91,24 +98,20 @@ export default function ArchitectureMap({
   const flowInstanceRef = useRef<ReactFlowInstance<MapNode, Edge> | null>(null);
   const zoomedOutRef = useRef<boolean | null>(null);
   const dotScaleRef = useRef(-1);
-  const setGraphZoomMode = useCallback(
-    (zoom: number) => {
-      const canvas = graphCanvasRef.current;
-      if (!canvas) return;
-      const zoomedOut = zoom < 0.42;
-      canvas.classList.toggle('is-focused-zoomed-in', Boolean(focusedPath) && !zoomedOut);
-      if (zoomedOutRef.current !== zoomedOut) {
-        canvas.classList.toggle('is-zoomed-out', zoomedOut);
-        zoomedOutRef.current = zoomedOut;
-      }
-      const dotScale = Math.min(5, 0.45 / Math.max(zoom, 0.02));
-      if (Math.abs(dotScaleRef.current - dotScale) >= 0.15) {
-        canvas.style.setProperty('--dot-scale', String(dotScale));
-        dotScaleRef.current = dotScale;
-      }
-    },
-    [focusedPath],
-  );
+  const setGraphZoomMode = useCallback((zoom: number) => {
+    const canvas = graphCanvasRef.current;
+    if (!canvas) return;
+    const zoomedOut = zoom < 0.42;
+    if (zoomedOutRef.current !== zoomedOut) {
+      canvas.classList.toggle('is-zoomed-out', zoomedOut);
+      zoomedOutRef.current = zoomedOut;
+    }
+    const dotScale = Math.min(5, 0.45 / Math.max(zoom, 0.02));
+    if (Math.abs(dotScaleRef.current - dotScale) >= 0.15) {
+      canvas.style.setProperty('--dot-scale', String(dotScale));
+      dotScaleRef.current = dotScale;
+    }
+  }, []);
   const paneResizeRef = useRef<{
     pane: ResizablePane;
     startX: number;
@@ -172,12 +175,24 @@ export default function ArchitectureMap({
     const requestId = ++graphRequestId.current;
     focusedGraphRequestId.current += 1;
     setLoading(true);
+    setExplorerLoadingMore(false);
     setError(null);
     setFocusedGraph(null);
     try {
-      const next = await getAnalysisGraph(projectId, analysisId, null, OVERVIEW_NODE_LIMIT);
+      const isSmallViewport = window.matchMedia('(max-width: 1279px)').matches;
+      const [next, firstFilePage] = await Promise.all([
+        getAnalysisGraph(
+          projectId,
+          analysisId,
+          null,
+          isSmallViewport ? SMALL_OVERVIEW_NODE_LIMIT : OVERVIEW_NODE_LIMIT,
+        ),
+        listAnalysisFiles(projectId, analysisId, 0, EXPLORER_PAGE_SIZE),
+      ]);
       if (requestId !== graphRequestId.current) return;
       setGraph(next);
+      setExplorerFiles(firstFilePage);
+      setExplorerHasMore(firstFilePage.length === EXPLORER_PAGE_SIZE);
       setFocusedGraph(null);
       setFocusedPath(null);
       setSelectedFolder(null);
@@ -185,6 +200,8 @@ export default function ArchitectureMap({
     } catch {
       if (requestId === graphRequestId.current) {
         setError('The dependency map could not be loaded.');
+        setExplorerFiles([]);
+        setExplorerHasMore(false);
       }
     } finally {
       if (requestId === graphRequestId.current) setLoading(false);
@@ -202,6 +219,11 @@ export default function ArchitectureMap({
 
   useEffect(() => {
     setHeaderSearchTarget(document.getElementById('map-node-search-slot'));
+    const media = window.matchMedia('(max-width: 1279px)');
+    const update = () => setIsSmallMap(media.matches);
+    update();
+    media.addEventListener('change', update);
+    return () => media.removeEventListener('change', update);
   }, []);
 
   useEffect(() => {
@@ -278,7 +300,7 @@ export default function ArchitectureMap({
   }, [focusedPaths]);
   const nodes = useMemo(() => {
     const focusedFolderPaths = focusedFolders ?? new Set<string>();
-    return layoutNodes(filteredFiles, showFolders).map((node) => {
+    return layoutNodes(filteredFiles, showFolders, focusedPath).map((node) => {
       const isFocused =
         node.data.kind === 'file'
           ? (focusedPaths?.has(node.data.file.relativePath) ?? false)
@@ -287,6 +309,7 @@ export default function ArchitectureMap({
       return {
         ...node,
         selected: isSelected,
+        zIndex: isSelected ? 100 : node.zIndex,
         className: focusedPath
           ? isFocused
             ? 'is-focus-related'
@@ -315,15 +338,19 @@ export default function ArchitectureMap({
     [activeGraph],
   );
   const explorerGroups = useMemo(
-    () => groupFiles(filteredFiles.slice(0, EXPLORER_FILE_LIMIT)),
-    [filteredFiles],
+    () => groupFiles(explorerFiles.filter((file) => languageFilter.has(file.language))),
+    [explorerFiles, languageFilter],
+  );
+  const visibleExplorerFileCount = useMemo(
+    () => explorerFiles.filter((file) => languageFilter.has(file.language)).length,
+    [explorerFiles, languageFilter],
   );
   const selectedFolderFiles = useMemo(
     () =>
       selectedFolder
-        ? filteredFiles.filter((file) => file.relativePath.startsWith(`${selectedFolder}/`))
+        ? explorerFiles.filter((file) => file.relativePath.startsWith(`${selectedFolder}/`))
         : [],
-    [filteredFiles, selectedFolder],
+    [explorerFiles, selectedFolder],
   );
   const containmentEdges = useMemo(
     () => buildContainmentEdges(nodes, showContains, focusedFolders, focusedPaths),
@@ -366,14 +393,27 @@ export default function ArchitectureMap({
         markerEnd: { type: MarkerType.ArrowClosed, color, width: 12, height: 12 },
         style: {
           stroke: color,
-          strokeWidth: isFocused ? 2.2 : focusedPath ? 0.7 : 1,
-          opacity: isFocused ? 0.96 : focusedPath ? 0.025 : 0.1,
+          strokeWidth: isFocused ? 2.2 : 1,
+          opacity: isFocused ? 0.96 : 0.1,
         },
         className: focusedPath ? 'is-focus-related' : undefined,
       };
     });
-    return [...importEdges, ...containmentEdges];
-  }, [activeGraph, containmentEdges, filesByPath, focusedPath, showImports, visiblePaths]);
+    const edgeLimit = focusedPath
+      ? FOCUSED_EDGE_LIMIT
+      : isSmallMap
+        ? SMALL_OVERVIEW_EDGE_LIMIT
+        : OVERVIEW_EDGE_LIMIT;
+    return [...importEdges.slice(0, edgeLimit), ...containmentEdges];
+  }, [
+    activeGraph,
+    containmentEdges,
+    filesByPath,
+    focusedPath,
+    isSmallMap,
+    showImports,
+    visiblePaths,
+  ]);
   const graphEdgesByPath = useMemo(() => {
     const index = new Map<
       string,
@@ -397,6 +437,32 @@ export default function ArchitectureMap({
     () => graphEdgesByPath.get(selected?.relativePath ?? '')?.outgoing ?? [],
     [graphEdgesByPath, selected],
   );
+
+  async function loadMoreExplorerFiles() {
+    if (explorerLoadingMore || !explorerHasMore) return;
+    const requestId = graphRequestId.current;
+    const offset = explorerFiles.length;
+    setExplorerLoadingMore(true);
+    try {
+      const nextPage = await listAnalysisFiles(
+        projectId,
+        analysisId,
+        offset,
+        EXPLORER_PAGE_SIZE,
+      );
+      if (requestId !== graphRequestId.current) return;
+      setExplorerFiles((current) =>
+        current.length === offset ? [...current, ...nextPage] : current,
+      );
+      setExplorerHasMore(nextPage.length === EXPLORER_PAGE_SIZE);
+    } catch {
+      if (requestId === graphRequestId.current) {
+        setError('More repository files could not be loaded.');
+      }
+    } finally {
+      if (requestId === graphRequestId.current) setExplorerLoadingMore(false);
+    }
+  }
 
   async function runSearch(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -587,36 +653,9 @@ export default function ArchitectureMap({
                   setWorkspacePane('map');
                 }}
               >
-                ‹
+                <ChevronIcon direction="left" className="h-4 w-4" />
               </button>
             </div>
-            {explorerTab === 'explorer' && (
-              <form className="mt-3 flex" onSubmit={(event) => void runSearch(event)} role="search">
-                <label className="sr-only" htmlFor="map-file-search">
-                  Search all scanned files
-                </label>
-                <input
-                  id="map-file-search"
-                  className="min-w-0 flex-1 rounded-l border border-border bg-background px-2.5 py-2 text-sm outline-none focus:border-muted-foreground"
-                  value={query}
-                  onChange={(event) => {
-                    searchRequestId.current += 1;
-                    setQuery(event.target.value);
-                    setSearchPerformed(false);
-                    setResults([]);
-                    setSearching(false);
-                  }}
-                  placeholder="Search files…"
-                />
-                <button
-                  className="rounded-r border border-l-0 border-border px-2.5 text-sm hover:bg-border disabled:opacity-60"
-                  type="submit"
-                  disabled={searching}
-                >
-                  {searching ? '…' : 'Search'}
-                </button>
-              </form>
-            )}
           </div>
 
           {explorerTab === 'filters' ? (
@@ -627,13 +666,14 @@ export default function ArchitectureMap({
               <button
                 type="button"
                 aria-pressed={languageFilter.size === 2}
-                onClick={() =>
-                  setLanguageFilter(
+                onClick={() => {
+                  const next =
                     languageFilter.size === 2
-                      ? new Set()
-                      : new Set<LanguageFilter>(['typescript', 'javascript']),
-                  )
-                }
+                      ? new Set<LanguageFilter>()
+                      : new Set<LanguageFilter>(['typescript', 'javascript']);
+                  setLanguageFilter(next);
+                  if (selected && !next.has(selected.language)) showOverview();
+                }}
                 className="mt-2 flex w-full items-center justify-between rounded px-2 py-2.5 text-sm text-muted-foreground hover:bg-background"
               >
                 <span>All supported files</span>
@@ -713,7 +753,7 @@ export default function ArchitectureMap({
                   onClick={showOverview}
                   className={`mt-2 rounded px-3 py-2 text-sm ${!focusedPath ? 'bg-background text-foreground ring-1 ring-border' : 'text-muted-foreground hover:bg-background'}`}
                 >
-                  All files
+                  Overview
                 </button>
                 <button
                   type="button"
@@ -767,10 +807,11 @@ export default function ArchitectureMap({
                 <>
                   <div className="flex items-center justify-between px-2 py-1.5">
                     <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-                      Connected files
+                      Repository files
                     </p>
                     <span className="text-xs tabular-nums text-muted-foreground">
-                      {Math.min(filteredFiles.length, EXPLORER_FILE_LIMIT)}
+                      {visibleExplorerFileCount.toLocaleString()}
+                      {graph && ` / ${graph.totalNodes.toLocaleString()}`}
                     </span>
                   </div>
                   {explorerGroups.map((group) => (
@@ -810,11 +851,16 @@ export default function ArchitectureMap({
                       </ul>
                     </details>
                   ))}
-                  <p className="px-2 pb-2 pt-3 text-xs leading-5 text-muted-foreground">
-                    Showing {Math.min(filteredFiles.length, EXPLORER_FILE_LIMIT)} of{' '}
-                    {filteredFiles.length.toLocaleString()} files, ordered by connections. Search
-                    finds any scanned file.
-                  </p>
+                  {explorerHasMore && (
+                    <button
+                      className="m-2 w-[calc(100%-1rem)] rounded border border-border px-3 py-2 text-xs text-muted-foreground hover:bg-background hover:text-foreground disabled:opacity-50"
+                      type="button"
+                      onClick={() => void loadMoreExplorerFiles()}
+                      disabled={explorerLoadingMore}
+                    >
+                      {explorerLoadingMore ? 'Loading files…' : 'Load more repository files'}
+                    </button>
+                  )}
                 </>
               ) : (
                 <p className="px-2 py-3 text-xs text-muted-foreground">
@@ -852,19 +898,55 @@ export default function ArchitectureMap({
             <div className="flex items-center gap-3 text-xs text-muted-foreground">
               <span>
                 {filteredFiles.length.toLocaleString()}
-                {graph && filteredFiles.length < graph.totalNodes
+                {!focusedPath && graph && filteredFiles.length < graph.totalNodes
                   ? ` of ${graph.totalNodes.toLocaleString()}`
                   : ''}{' '}
                 files · {folderCount.toLocaleString()} folders
+                {!focusedPath && graph && graph.totalNodes > filteredFiles.length && (
+                  <span className="ml-2">· overview limited for performance</span>
+                )}
               </span>
               <span className="text-border">/</span>
               <span>{edges.length.toLocaleString()} file links shown</span>
             </div>
-            {focusedPath && (
-              <span className="max-w-full truncate font-mono text-[11px] text-foreground">
-                Focus: {focusedPath}
-              </span>
-            )}
+            <div className="flex items-center gap-1">
+              {focusedPath && (
+                <button
+                  type="button"
+                  onClick={showOverview}
+                  className="rounded border border-border px-2 py-1 text-xs hover:bg-card"
+                >
+                  Overview
+                </button>
+              )}
+              {explorerCollapsed && (
+                <button
+                  type="button"
+                  onClick={() => setExplorerCollapsed(false)}
+                  className="rounded border border-border px-2 py-1 text-xs hover:bg-card"
+                >
+                  Files
+                </button>
+              )}
+              {inspectorCollapsed && (
+                <button
+                  type="button"
+                  onClick={() => setInspectorCollapsed(false)}
+                  className="hidden rounded border border-border px-2 py-1 text-xs hover:bg-card xl:block"
+                >
+                  Code
+                </button>
+              )}
+              {detailsCollapsed && (
+                <button
+                  type="button"
+                  onClick={() => setDetailsCollapsed(false)}
+                  className="rounded border border-border px-2 py-1 text-xs hover:bg-card"
+                >
+                  Details
+                </button>
+              )}
+            </div>
           </div>
           <div
             className={`code-graph-canvas relative min-h-0 flex-1 ${focusedPath ? 'has-file-focus' : ''}`}
@@ -881,15 +963,15 @@ export default function ArchitectureMap({
             )}
             {!loading && nodes.length === 0 ? (
               <div className="grid h-full place-items-center px-8 text-center text-sm text-muted-foreground">
-                This scan contains no supported source files to display.
+                {focusedPath
+                  ? 'No connected files were found for this selection.'
+                  : 'This scan contains no supported source files to display.'}
               </div>
             ) : (
               <ReactFlow<MapNode, Edge>
                 nodes={nodes}
                 edges={edges}
                 nodeTypes={nodeTypes}
-                fitView
-                fitViewOptions={{ padding: 0.12, maxZoom: 1 }}
                 minZoom={0.02}
                 maxZoom={2.4}
                 nodesDraggable={false}
@@ -898,6 +980,7 @@ export default function ArchitectureMap({
                 edgesReconnectable={false}
                 onlyRenderVisibleElements
                 onInit={(flow) => {
+                  flowInstanceRef.current = flow;
                   setGraphZoomMode(flow.getViewport().zoom);
                 }}
                 onMove={(_, viewport) => {
@@ -913,7 +996,7 @@ export default function ArchitectureMap({
                 proOptions={{ hideAttribution: true }}
               >
                 <Controls showInteractive={false} />
-                {nodes.length <= 600 && (
+                {!focusedPath && !isSmallMap && nodes.length <= 600 && (
                   <MiniMap
                     pannable
                     zoomable
@@ -942,7 +1025,7 @@ export default function ArchitectureMap({
                 setWorkspacePane('map');
               }}
             >
-              ›
+              <ChevronIcon direction="right" className="h-4 w-4" />
             </button>
           </div>
           <div className="min-h-0 flex-1 space-y-3 overflow-auto p-2">

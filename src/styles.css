@@ -66,31 +66,6 @@ summary:focus-visible {
 
 .code-graph-canvas .react-flow__edge-path {
   vector-effect: non-scaling-stroke;
-  transition:
-    opacity 160ms ease,
-    stroke-width 160ms ease;
-}
-
-.code-graph-canvas .react-flow__edge {
-  transition: opacity 160ms ease;
-}
-
-.code-graph-canvas .react-flow__node {
-  transition: opacity 160ms ease;
-}
-
-.code-graph-canvas.has-file-focus .react-flow__node:not(.is-focus-related) {
-  opacity: 0.14;
-}
-
-.code-graph-canvas.has-file-focus.is-focused-zoomed-in .react-flow__node:not(.is-focus-related) {
-  opacity: 0;
-  pointer-events: none;
-}
-
-.code-graph-canvas.has-file-focus.is-focused-zoomed-in .react-flow__edge.is-focus-unrelated {
-  opacity: 0 !important;
-  pointer-events: none;
 }
 
 .code-graph-canvas .react-flow__node.is-focus-selected .code-node {
@@ -139,9 +114,6 @@ summary:focus-visible {
   border-radius: 6px;
   background: #1a1d23;
   color: #e4e6eb;
-  transition:
-    border-color 120ms ease,
-    background-color 120ms ease;
 }
 
 .code-node:hover,
@@ -152,7 +124,15 @@ summary:focus-visible {
 }
 
 .code-node--selected {
-  border-color: #aab8d2;
+  z-index: 100;
+  width: 224px;
+  min-height: 54px;
+  border: 2px solid #f2cc75;
+  outline: 2px solid rgb(242 204 117 / 32%);
+  outline-offset: 3px;
+  background: #3a301e;
+  color: #fff7df;
+  box-shadow: 0 4px 18px rgb(0 0 0 / 38%);
 }
 
 .code-node__dot {
@@ -172,7 +152,8 @@ summary:focus-visible {
 }
 
 .code-node--selected .code-node__dot {
-  background: #e7d1a0;
+  background: #ffe08a;
+  box-shadow: 0 0 0 4px rgb(255 224 138 / 18%);
 }
 
 .code-node__label {
@@ -272,6 +253,16 @@ summary:focus-visible {
 .code-graph-canvas.is-zoomed-out .code-node--selected {
   border-color: transparent;
   background: transparent;
+}
+
+.code-graph-canvas.is-zoomed-out .code-node--selected {
+  width: 46px;
+  min-height: 46px;
+  border: 2px solid #f2cc75;
+  outline: 2px solid rgb(242 204 117 / 32%);
+  outline-offset: 2px;
+  background: #3a301e;
+  box-shadow: none;
 }
 
 .code-graph-canvas.is-zoomed-out .code-node__label,

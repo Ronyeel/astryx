@@ -71,6 +71,7 @@ pub fn run() {
             analysis_commands::get_analysis,
             analysis_commands::get_analysis_graph,
             analysis_commands::search_analysis_files,
+            analysis_commands::list_analysis_files,
             analysis_commands::get_analysis_source
         ])
         .run(tauri::generate_context!())

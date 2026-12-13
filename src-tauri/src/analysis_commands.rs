@@ -227,6 +227,24 @@ pub async fn search_analysis_files(
 }
 
 #[tauri::command]
+pub async fn list_analysis_files(
+    state: State<'_, AppState>,
+    project_id: String,
+    analysis_id: String,
+    offset: usize,
+    limit: usize,
+) -> Result<Vec<analysis_store::AnalysisFileItem>, CommandError> {
+    analysis_store::list_files(
+        &state.database,
+        &project_id,
+        &analysis_id,
+        offset,
+        limit,
+    )
+    .await
+}
+
+#[tauri::command]
 pub async fn get_analysis_source(
     state: State<'_, AppState>,
     project_id: String,

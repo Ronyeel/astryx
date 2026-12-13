@@ -541,6 +541,31 @@ pub async fn search_files(
     .map_err(|error| CommandError::database("search_analysis_files", error))
 }
 
+pub async fn list_files(
+    pool: &SqlitePool,
+    project_id: &str,
+    analysis_id: &str,
+    offset: usize,
+    limit: usize,
+) -> Result<Vec<AnalysisFileItem>, CommandError> {
+    let offset = i64::try_from(offset).unwrap_or(i64::MAX);
+    let limit = i64::try_from(limit.clamp(1, 200)).unwrap_or(200);
+    sqlx::query_as::<_, AnalysisFileItem>(
+        "SELECT file.relative_path, file.language, file.size_bytes, file.parse_eligible
+         FROM analysis_files AS file
+         INNER JOIN analyses AS analysis ON analysis.id = file.analysis_id
+         WHERE analysis.project_id = ? AND file.analysis_id = ?
+         ORDER BY file.relative_path LIMIT ? OFFSET ?",
+    )
+    .bind(project_id)
+    .bind(analysis_id)
+    .bind(limit)
+    .bind(offset)
+    .fetch_all(pool)
+    .await
+    .map_err(|error| CommandError::database("list_analysis_files", error))
+}
+
 fn to_i64(value: impl TryInto<i64>) -> i64 {
     value.try_into().unwrap_or(i64::MAX)
 }

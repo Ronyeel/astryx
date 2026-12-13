@@ -4,7 +4,7 @@ import type { ExplorerGroup, FolderNodeData, MapNode } from './types';
 
 const FOLDER_TREE_EDGE_LIMIT = 1_500;
 const FILE_CONTAINMENT_EDGE_LIMIT = 3_000;
-const FOLDER_NODE_LIMIT = 3_000;
+const FOLDER_NODE_LIMIT = 1_000;
 
 export function fileNodeId(path: string) {
   return `file:${path}`;
@@ -14,7 +14,11 @@ export function folderNodeId(path: string) {
   return `folder:${path}`;
 }
 
-export function layoutNodes(files: AnalysisGraphNode[], showFolders = true): MapNode[] {
+export function layoutNodes(
+  files: AnalysisGraphNode[],
+  showFolders = true,
+  focusPath: string | null = null,
+): MapNode[] {
   const folderPaths = new Set<string>();
   const folderCounts = new Map<string, number>();
 
@@ -44,6 +48,49 @@ export function layoutNodes(files: AnalysisGraphNode[], showFolders = true): Map
     position: { x: 0, y: 0 },
     data: { kind: 'file', file },
   }));
+
+  if (focusPath && fileNodes.some((node) => node.data.kind === 'file' && node.data.file.relativePath === focusPath)) {
+    const selected = fileNodes.find(
+      (node) => node.data.kind === 'file' && node.data.file.relativePath === focusPath,
+    );
+    if (!selected || selected.data.kind !== 'file') return [...folders, ...fileNodes];
+
+    const neighbors = fileNodes
+      .filter((node) => node.id !== selected.id)
+      .sort((left, right) => left.id.localeCompare(right.id));
+    const nodesPerRing = 10;
+    const positionedFiles: MapNode[] = [
+      { ...selected, position: { x: 0, y: 0 }, zIndex: 100 },
+    ];
+    for (let index = 0; index < neighbors.length; index += 1) {
+      const ring = Math.floor(index / nodesPerRing);
+      const ringStart = ring * nodesPerRing;
+      const ringSize = Math.min(nodesPerRing, neighbors.length - ringStart);
+      const slot = index - ringStart;
+      const angle = (slot / ringSize) * Math.PI * 2 - Math.PI / 2 + (ring % 2) * 0.12;
+      const radius = 390 + ring * 240;
+      positionedFiles.push({
+        ...neighbors[index],
+        position: { x: Math.cos(angle) * radius, y: Math.sin(angle) * radius },
+      });
+    }
+
+    const outerRadius = 390 + Math.max(0, Math.ceil(neighbors.length / nodesPerRing) - 1) * 240;
+    const folderColumns = Math.max(1, Math.ceil(Math.sqrt(folders.length)));
+    const positionedFolders = folders.map((folder, index) => {
+      const column = index % folderColumns;
+      const row = Math.floor(index / folderColumns);
+      return {
+        ...folder,
+        position: {
+          x: (column - (folderColumns - 1) / 2) * 200,
+          y: outerRadius + 150 + row * 72,
+        },
+      };
+    });
+
+    return [...positionedFiles, ...positionedFolders];
+  }
 
   // Phyllotaxis gives every file and folder a stable, inexpensive position.
   const allNodes = [...folders, ...fileNodes];
@@ -93,8 +140,8 @@ export function buildContainmentEdges(
             : undefined,
           style: {
             stroke: '#e2b665',
-            strokeWidth: isFocused ? 1.7 : focusedFolders ? 0.7 : 1.3,
-            opacity: isFocused ? 0.65 : focusedFolders ? 0.025 : 0.32,
+            strokeWidth: focusedFolders ? 0.7 : 1.3,
+            opacity: focusedFolders ? 0.12 : 0.32,
           },
         });
       }
@@ -118,8 +165,8 @@ export function buildContainmentEdges(
           : undefined,
         style: {
           stroke: '#e2b665',
-          strokeWidth: isFocused ? 1.7 : focusedFolders ? 0.6 : 1,
-          opacity: isFocused ? 0.62 : focusedFolders ? 0.025 : 0.22,
+          strokeWidth: focusedFolders ? 0.65 : 1,
+          opacity: focusedFolders ? 0.12 : 0.22,
         },
       });
     }

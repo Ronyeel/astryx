@@ -169,6 +169,20 @@ export function searchAnalysisFiles(
   return invoke<ScannedFile[]>('search_analysis_files', { projectId, analysisId, query });
 }
 
+export function listAnalysisFiles(
+  projectId: string,
+  analysisId: string,
+  offset = 0,
+  limit = 200,
+): Promise<ScannedFile[]> {
+  return invoke<ScannedFile[]>('list_analysis_files', {
+    projectId,
+    analysisId,
+    offset,
+    limit,
+  });
+}
+
 export function getAnalysisSource(
   projectId: string,
   analysisId: string,

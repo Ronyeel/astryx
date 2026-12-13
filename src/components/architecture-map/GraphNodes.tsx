@@ -1,6 +1,7 @@
 import type { CSSProperties } from 'react';
 import { Handle, Position, type Node, type NodeProps } from '@xyflow/react';
 import type { FileNodeData, FolderNodeData, MapNodeData } from './types';
+import { FolderIcon } from './Icons';
 
 export function FileCard({ data, selected }: NodeProps<Node<FileNodeData, 'file'>>) {
   const degree = data.file.inDegree + data.file.outDegree;
@@ -38,7 +39,7 @@ export function FolderCard({ data, selected }: NodeProps<Node<FolderNodeData, 'f
     >
       <Handle type="target" position={Position.Left} className="code-node__handle" />
       <span className="code-folder-node__label">
-        <span aria-hidden="true">▰</span>
+        <FolderIcon className="h-3.5 w-3.5" />
         <strong>{data.path.split('/').at(-1)}/</strong>
         <small>{data.fileCount.toLocaleString()} files</small>
       </span>

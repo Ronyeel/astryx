@@ -1,4 +1,5 @@
 import type { AnalysisGraph, AnalysisGraphNode, AnalysisSource } from '@/lib/analysis';
+import { ChevronIcon } from './Icons';
 
 export function CodeInspector({
   selected,
@@ -42,7 +43,7 @@ export function CodeInspector({
               title="Collapse code inspector"
               onClick={onCollapse}
             >
-              ‹
+              <ChevronIcon direction="left" className="h-4 w-4" />
             </button>
           )}
         </div>
