@@ -207,7 +207,7 @@ summary:focus-visible {
   box-shadow: 0 0 0 4px rgb(125 211 252 / 22%);
 }
 
-.code-graph-canvas.is-overview-highlight .code-node {
+.code-graph-canvas.is-overview-map .code-node {
   width: 38px;
   min-height: 38px;
   justify-content: center;
@@ -218,11 +218,11 @@ summary:focus-visible {
   box-shadow: none;
 }
 
-.code-graph-canvas.is-overview-highlight .code-node:hover {
+.code-graph-canvas.is-overview-map .code-node:hover {
   background: #142338;
 }
 
-.code-graph-canvas.is-overview-highlight .code-node--selected {
+.code-graph-canvas.is-overview-map .code-node--selected {
   width: 48px;
   min-height: 48px;
   border: 2px solid #7dd3fc;
@@ -232,7 +232,32 @@ summary:focus-visible {
   box-shadow: 0 0 18px rgb(80 185 240 / 24%);
 }
 
-.code-graph-canvas.is-overview-highlight .code-node__label {
+.code-graph-canvas.is-overview-map .code-node__label {
+  display: none;
+}
+
+.code-graph-canvas.is-overview-map .react-flow__node.is-focus-related .code-node__label {
+  position: absolute;
+  top: 50%;
+  left: calc(100% + 6px);
+  display: block;
+  width: max-content;
+  max-width: 150px;
+  padding: 2px 5px;
+  transform: translateY(-50%);
+  border-radius: 3px;
+  background: rgb(10 20 34 / 92%);
+  color: #e8f3ff;
+  pointer-events: none;
+}
+
+.code-graph-canvas.is-overview-map .react-flow__node.is-focus-related .code-node__label strong {
+  max-width: 140px;
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.code-graph-canvas.is-overview-map .react-flow__node.is-focus-related .code-node__label small {
   display: none;
 }
 

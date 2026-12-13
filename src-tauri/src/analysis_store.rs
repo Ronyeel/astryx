@@ -551,7 +551,24 @@ pub async fn graph(
         for path in &paths {
             separated.push_bind(*path);
         }
-        separated.push_unseparated(") ORDER BY relative_path, line, id LIMIT 10000");
+        separated.push_unseparated(") ");
+        if let Some(focus_path) = focus_path {
+            query
+                .push("ORDER BY CASE WHEN relative_path = ")
+                .push_bind(focus_path)
+                .push(" OR target_path = ")
+                .push_bind(focus_path)
+                .push(" THEN 0 ELSE 1 END, ");
+        } else {
+            query.push("ORDER BY ");
+        }
+        query
+            .push("relative_path, line, id LIMIT ")
+            .push_bind(if focus_path.is_some() {
+                3_000_i64
+            } else {
+                1_800_i64
+            });
         query
             .build_query_as::<AnalysisGraphEdge>()
             .fetch_all(pool)

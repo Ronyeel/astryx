@@ -3,9 +3,9 @@ import type { AnalysisGraphNode, ScannedFile } from '@/lib/analysis';
 import type { ExplorerGroup, FolderNodeData, MapNode } from './types';
 import { mapPalette } from './palette';
 
-const FOLDER_TREE_EDGE_LIMIT = 1_500;
-const FILE_CONTAINMENT_EDGE_LIMIT = 3_000;
-const FOLDER_NODE_LIMIT = 1_000;
+const FOLDER_TREE_EDGE_LIMIT = 300;
+const FILE_CONTAINMENT_EDGE_LIMIT = 400;
+const FOLDER_NODE_LIMIT = 250;
 
 export function fileNodeId(path: string) {
   return `file:${path}`;

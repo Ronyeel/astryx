@@ -4,6 +4,7 @@ import type { AnalysisGraphNode, ScannedFile } from '@/lib/analysis';
 export type FileNodeData = {
   kind: 'file';
   file: AnalysisGraphNode;
+  compact?: boolean;
 };
 
 export type FolderNodeData = {

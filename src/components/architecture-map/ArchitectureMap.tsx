@@ -12,7 +12,6 @@ import { createPortal } from 'react-dom';
 import {
   Controls,
   MarkerType,
-  MiniMap,
   ReactFlow,
   type Edge,
   type ReactFlowInstance,
@@ -32,18 +31,18 @@ import {
 } from '@/lib/analysis';
 import { CodeInspector, MapCount, RelationshipList, formatBytes } from './CodeInspector';
 import { buildContainmentEdges, fileNodeId, groupFiles, layoutNodes } from './graph-model';
-import { minimapNodeColor, nodeTypes } from './GraphNodes';
+import { nodeTypes } from './GraphNodes';
 import { ChevronIcon, SearchIcon } from './Icons';
 import { mapPalette } from './palette';
 import type { ExplorerTab, LanguageFilter, MapNode, WorkspacePane } from './types';
 
 type ResizablePane = 'explorer' | 'inspector' | 'details';
-const OVERVIEW_NODE_LIMIT = 2_500;
-const SMALL_OVERVIEW_NODE_LIMIT = 750;
-const OVERVIEW_EDGE_LIMIT = 1_500;
-const SMALL_OVERVIEW_EDGE_LIMIT = 500;
-const FOCUSED_NODE_LIMIT = 800;
-const FOCUSED_EDGE_LIMIT = 1_200;
+const OVERVIEW_NODE_LIMIT = 600;
+const SMALL_OVERVIEW_NODE_LIMIT = 250;
+const OVERVIEW_EDGE_LIMIT = 420;
+const SMALL_OVERVIEW_EDGE_LIMIT = 140;
+const FOCUSED_NODE_LIMIT = 500;
+const FOCUSED_EDGE_LIMIT = 400;
 const EXPLORER_PAGE_SIZE = 200;
 
 export default function ArchitectureMap({
@@ -342,24 +341,34 @@ export default function ArchitectureMap({
       focusedPath,
       selectedFolder,
     ).map((node) => {
-      const displayNode =
-        node.data.kind === 'folder' && node.data.path === selectedFolder && folderGraph
-          ? {
-              ...node,
-              data: { ...node.data, fileCount: folderGraph.totalNodes },
-            }
-          : node;
+      const filePath = node.data.kind === 'file' ? node.data.file.relativePath : null;
       const isFocused =
-        displayNode.data.kind === 'file'
-          ? (focusedPaths?.has(displayNode.data.file.relativePath) ?? false)
-          : focusedFolderPaths.has(displayNode.data.path);
+        node.data.kind === 'file'
+          ? (focusedPaths?.has(node.data.file.relativePath) ?? false)
+          : focusedFolderPaths.has(node.data.path);
       const isSelected =
-        displayNode.data.kind === 'file'
-          ? displayNode.data.file.relativePath === (focusedPath ?? overviewHighlightPath)
-          : displayNode.data.path === selectedFolder;
-      const isHighlightedEndpoint =
-        displayNode.data.kind === 'file' &&
-        highlightedPaths.includes(displayNode.data.file.relativePath);
+        node.data.kind === 'file'
+          ? node.data.file.relativePath === (focusedPath ?? overviewHighlightPath)
+          : node.data.path === selectedFolder;
+      const isHighlightedEndpoint = filePath !== null && highlightedPaths.includes(filePath);
+      const showOverviewLabel = Boolean(
+        overviewHighlightPath &&
+        filePath &&
+        (highlightedRelation ? isHighlightedEndpoint : isFocused),
+      );
+      const displayNode =
+        node.data.kind === 'folder'
+          ? node.data.path === selectedFolder && folderGraph
+            ? { ...node, data: { ...node.data, fileCount: folderGraph.totalNodes } }
+            : node
+          : {
+              ...node,
+              data: {
+                ...node.data,
+                compact: !focusedPath && !selectedFolder && !showOverviewLabel,
+              },
+            };
+      const isOverviewRelated = highlightedRelation ? isHighlightedEndpoint : isFocused;
       return {
         ...displayNode,
         selected: isSelected,
@@ -375,8 +384,11 @@ export default function ArchitectureMap({
                 transition: 'opacity 160ms ease',
               }
             : undefined,
-        className:
-          focusedPath || selectedFolder
+        className: overviewHighlightPath
+          ? isOverviewRelated
+            ? 'is-focus-related'
+            : 'is-focus-unrelated'
+          : focusedPath || selectedFolder
             ? isFocused
               ? 'is-focus-related'
               : 'is-focus-unrelated'
@@ -472,6 +484,9 @@ export default function ArchitectureMap({
     const rankedRelations = [...relations.values()].sort((left, right) => {
       const selectedPriority = (edge: AnalysisGraph['edges'][number]) => {
         if (`${edge.fromPath}->${edge.toPath}` === highlightedRelation) return 2;
+        if (focusedPath && (edge.fromPath === focusedPath || edge.toPath === focusedPath)) {
+          return 1;
+        }
         if (
           overviewHighlightPath &&
           (edge.fromPath === overviewHighlightPath || edge.toPath === overviewHighlightPath)
@@ -1179,7 +1194,7 @@ export default function ArchitectureMap({
             </div>
           </div>
           <div
-            className={`code-graph-canvas relative min-h-0 flex-1 ${focusedPath || selectedFolder ? 'has-file-focus' : ''} ${overviewHighlightPath ? 'is-overview-highlight' : ''}`}
+            className={`code-graph-canvas relative min-h-0 flex-1 ${focusedPath || selectedFolder ? 'has-file-focus' : ''} ${!focusedPath && !selectedFolder ? 'is-overview-map' : ''}`}
             ref={graphCanvasRef}
             aria-label="Interactive file dependency graph"
           >
@@ -1249,15 +1264,27 @@ export default function ArchitectureMap({
                 }}
                 onNodeClick={(_, node) => {
                   if (node.data.kind === 'file') {
-                    if (
-                      focusedPath === node.data.file.relativePath ||
-                      overviewHighlightPath === node.data.file.relativePath
-                    ) {
-                      showOverview();
-                    } else if (!focusedPath && !selectedFolder) {
+                    const clickedPath = node.data.file.relativePath;
+                    if (focusedPath) {
+                      if (clickedPath === focusedPath) {
+                        clearHighlightedRelation();
+                        return;
+                      }
+                      const connectingEdge = activeGraph?.edges.find(
+                        (edge) =>
+                          (edge.fromPath === focusedPath && edge.toPath === clickedPath) ||
+                          (edge.fromPath === clickedPath && edge.toPath === focusedPath),
+                      );
+                      if (connectingEdge) {
+                        const relationId = `${connectingEdge.fromPath}->${connectingEdge.toPath}`;
+                        if (highlightedRelation === relationId) {
+                          chooseFile(clickedPath, node.data.file.language);
+                        } else {
+                          highlightRelationship(connectingEdge);
+                        }
+                      }
+                    } else if (overviewHighlightPath !== clickedPath) {
                       highlightOverviewFile(node.data.file);
-                    } else {
-                      chooseFile(node.data.file.relativePath, node.data.file.language);
                     }
                   } else {
                     if (selectedFolder === node.data.path) {
@@ -1267,23 +1294,18 @@ export default function ArchitectureMap({
                     }
                   }
                 }}
+                onNodeDoubleClick={(_, node) => {
+                  if (focusedPath) return;
+                  if (node.data.kind === 'file') {
+                    chooseFile(node.data.file.relativePath, node.data.file.language);
+                  } else {
+                    chooseFolder(node.data.path);
+                  }
+                }}
                 onPaneClick={clearHighlightedRelation}
                 proOptions={{ hideAttribution: true }}
               >
                 <Controls showInteractive={false} />
-                {!focusedPath &&
-                  !selectedFolder &&
-                  !overviewHighlightPath &&
-                  !isSmallMap &&
-                  nodes.length <= 600 && (
-                    <MiniMap
-                      pannable
-                      zoomable
-                      nodeColor={(node) => minimapNodeColor(node, focusedPath)}
-                      maskColor="rgb(7 15 26 / 78%)"
-                      className="!bg-card"
-                    />
-                  )}
               </ReactFlow>
             )}
           </div>
@@ -1459,7 +1481,8 @@ export default function ArchitectureMap({
               <summary className="cursor-pointer text-sm font-medium">About the map</summary>
               <p className="mt-3 text-sm leading-5 text-muted-foreground">
                 Lines show local imports resolved during the scan. External packages and unresolved
-                paths are not shown.
+                paths are not shown. Click a file to highlight its connections; double-click it to
+                open its focused view.
               </p>
             </details>
           </div>
