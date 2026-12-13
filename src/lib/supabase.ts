@@ -2,13 +2,14 @@ import { createClient } from '@supabase/supabase-js';
 import { getCurrent, onOpenUrl } from '@tauri-apps/plugin-deep-link';
 import { openUrl } from '@tauri-apps/plugin-opener';
 
-const supabaseUrl = import.meta.env.VITE_SUPABASE_URL || 'https://mxcxetcfpbhqzgruvtvh.supabase.co';
-const publishableKey =
-  import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY || 'sb_publishable_ojblYZuX5RZ3_Gyr1N3XWg_mEn45EeP';
+export const supabaseUrl =
+  import.meta.env.VITE_SUPABASE_URL?.trim() ?? '';
+export const supabasePublishableKey =
+  import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY?.trim() ?? '';
 
 export const supabase =
-  supabaseUrl && publishableKey
-    ? createClient(supabaseUrl, publishableKey, {
+  supabaseUrl && supabasePublishableKey
+    ? createClient(supabaseUrl, supabasePublishableKey, {
         auth: {
           flowType: 'pkce',
           persistSession: true,
@@ -26,7 +27,6 @@ export async function signInWithGoogle(): Promise<void> {
     options: {
       redirectTo: 'astryx://auth/callback',
       skipBrowserRedirect: true,
-      queryParams: { prompt: 'select_account' },
     },
   });
   if (error) throw error;

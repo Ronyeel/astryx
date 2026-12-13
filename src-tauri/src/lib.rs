@@ -12,6 +12,8 @@ use serde::Serialize;
 use sqlx::SqlitePool;
 use std::sync::Arc;
 use tauri::Manager;
+#[cfg(all(debug_assertions, any(target_os = "linux", target_os = "windows")))]
+use tauri_plugin_deep_link::DeepLinkExt;
 
 pub(crate) struct AppState {
     pub(crate) database: SqlitePool,
@@ -48,6 +50,9 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
+            #[cfg(all(debug_assertions, any(target_os = "linux", target_os = "windows")))]
+            app.deep_link().register_all()?;
+
             let log_directory = app.path().app_log_dir()?;
             let log_guard = logging::initialize(&log_directory)?;
             app.manage(log_guard);

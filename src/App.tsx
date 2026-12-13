@@ -757,7 +757,6 @@ export default function App() {
                           key={analysisSummary.analysisId}
                           projectId={activeProject.id}
                           analysisId={analysisSummary.analysisId}
-                          onOpenAI={() => setActivePage('ai')}
                         />
                       </Suspense>
                     )}

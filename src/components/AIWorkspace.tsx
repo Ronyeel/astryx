@@ -6,7 +6,15 @@ import { explainCodebase, type GeminiExplanation, type GeminiMode } from '@/lib/
 import { listenForGoogleAuth, signInWithGoogle, supabase } from '@/lib/supabase';
 import brandLogo from '@/assets/brand/astryx-logo.webp';
 
-export function AIWorkspace({ projectId, analysisId }: { projectId: string; analysisId: string }) {
+export function AIWorkspace({
+  projectId,
+  analysisId,
+  mapSelectedPath,
+}: {
+  projectId: string;
+  analysisId: string;
+  mapSelectedPath?: string | null;
+}) {
   const [session, setSession] = useState<Session | null>(null);
   const [authBusy, setAuthBusy] = useState(false);
   const [authReady, setAuthReady] = useState(false);
@@ -20,6 +28,14 @@ export function AIWorkspace({ projectId, analysisId }: { projectId: string; anal
   const [answer, setAnswer] = useState<GeminiExplanation | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (mapSelectedPath !== undefined) {
+      setSelectedPath(mapSelectedPath);
+      setAnswer(null);
+      setError(null);
+    }
+  }, [mapSelectedPath]);
 
   useEffect(() => {
     let mounted = true;
@@ -129,12 +145,14 @@ export function AIWorkspace({ projectId, analysisId }: { projectId: string; anal
         ? `Explain ${selectedPath} and how it connects to the rest of the project.`
         : mode === 'suggestions'
           ? 'Suggest a few small structural improvements, with evidence and affected files.'
-          : 'Explain the project architecture and its main dependency paths in plain language.';
+          : selectedPath
+            ? `Explain the architecture around ${selectedPath} and how its nearby files connect.`
+            : 'Explain the project architecture and its main dependency paths in plain language.';
     try {
       const result = await explainCodebase({
         projectId,
         analysisId,
-        selectedPath: mode === 'architecture' ? null : selectedPath,
+        selectedPath,
         mode,
         question: question.trim() || defaultQuestion,
       });
@@ -213,7 +231,12 @@ export function AIWorkspace({ projectId, analysisId }: { projectId: string; anal
         />
         {selectedPath && (
           <div className="mt-2 flex items-center justify-between gap-3 rounded-md border border-border px-3 py-2">
-            <span className="min-w-0 truncate font-mono text-xs">{selectedPath}</span>
+            <span className="min-w-0 truncate font-mono text-xs">
+              {selectedPath}
+              {selectedPath === mapSelectedPath && (
+                <span className="ml-2 font-sans text-muted-foreground">Map selection</span>
+              )}
+            </span>
             <button
               className="shrink-0 text-xs text-muted-foreground hover:text-foreground"
               type="button"

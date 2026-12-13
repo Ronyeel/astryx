@@ -755,7 +755,7 @@ mod tests {
             vec![vec!["a.ts".to_owned(), "b.ts".to_owned()]]
         );
 
-        let overview = graph(&pool, "project-1", &saved.id, None, None, 60)
+        let overview = graph(&pool, "project-1", &saved.id, None, None, 60, 2)
             .await
             .expect("dependency graph should load")
             .expect("saved analysis should exist");
@@ -764,7 +764,7 @@ mod tests {
         assert_eq!(overview.nodes.len(), 2);
         assert_eq!(overview.edges.len(), 2);
 
-        let focused = graph(&pool, "project-1", &saved.id, Some("a.ts"), None, 60)
+        let focused = graph(&pool, "project-1", &saved.id, Some("a.ts"), None, 60, 2)
             .await
             .expect("focused dependency graph should load")
             .expect("focus file should exist");

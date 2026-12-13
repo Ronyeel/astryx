@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
-import { supabase } from '@/lib/supabase';
+import { supabase, supabasePublishableKey, supabaseUrl } from '@/lib/supabase';
 
 export interface GeminiCitation {
   path: string;
@@ -38,7 +38,7 @@ export async function explainCodebase(request: {
   return invoke<GeminiExplanation>('explain_codebase', {
     ...request,
     accessToken: data.session.access_token,
-    supabaseUrl: import.meta.env.VITE_SUPABASE_URL,
-    supabasePublishableKey: import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY,
+    supabaseUrl,
+    supabasePublishableKey,
   });
 }

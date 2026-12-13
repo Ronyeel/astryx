@@ -38,7 +38,7 @@ ASTRYX includes an optional Gemini assistant in its dedicated **AI assistant** w
 - Get an explanation of the selected file.
 - Request evidence-based suggestions for structural improvements.
 
-No Gemini API key is required from end users. The Gemini key is stored as a Supabase Edge Function secret and never shipped in the desktop app. Google sign-in is required to protect the shared service. The hosted service currently limits use to 20 requests per user per day and 200 requests across all users per day.
+No Gemini API key is required from end users. The Gemini key is stored as a Supabase Edge Function secret and never shipped in the desktop app. Google sign-in is required to protect the shared service. The hosted service limits users to 4 AI runs per minute and 20 per day, with global limits of 30 per minute and 200 per day.
 
 ### What gets sent
 
@@ -47,8 +47,9 @@ AI is opt-in. Nothing leaves the device for AI until you request an explanation.
 - A bounded excerpt of the analyzed dependency graph (up to 120 file nodes and 160 relationships).
 - The selected file's source excerpt when you ask about a file or have a file selected for a request (up to 96 KiB and 180 lines).
 - Your question and instructions for producing an evidence-based response.
+- When useful, the AI may request read-only tools to search scanned file paths, read up to six scanned-file excerpts (8 KiB and 120 lines each), or inspect a bounded part of the dependency graph. These tools cannot access files outside the current scan, execute commands, or modify files.
 
-The entire repository is not uploaded. The selected file excerpt is read from the project directory at request time. Review Google's and Supabase's data handling terms before using AI with sensitive source code.
+The entire repository is not uploaded. Tool results are also sent to Gemini as part of the conversation. Sensitive files are excluded from scans, and AI tools can read only files recorded in the current analysis. Review Google's and Supabase's data handling terms before using AI with sensitive source code; free-tier requests may be used by Google to improve its products.
 
 ### Service setup (maintainers)
 
@@ -64,7 +65,7 @@ The entire repository is not uploaded. The selected file excerpt is read from th
    supabase functions deploy gemini-explain
    ```
 
-The database migration enforces per-user and global daily limits. The function requires a verified Supabase user session and keeps the Gemini credential server-side.
+The database migrations enforce per-user and global per-minute and daily limits, and cap each agent run at four tool continuations. The function requires a verified Supabase user session and keeps the Gemini credential server-side.
 
 ## Privacy and Local Storage
 

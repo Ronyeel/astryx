@@ -42,6 +42,7 @@ import { nodeTypes } from './GraphNodes';
 import { ChevronIcon, SearchIcon } from './Icons';
 import { mapPalette } from './palette';
 import type { ExplorerTab, LanguageFilter, MapNode, WorkspacePane } from './types';
+import { AIWorkspace } from '@/components/AIWorkspace';
 
 type ResizablePane = 'explorer' | 'inspector' | 'details';
 const OVERVIEW_NODE_LIMIT = 600;
@@ -55,11 +56,9 @@ const EXPLORER_PAGE_SIZE = 200;
 export default function ArchitectureMap({
   projectId,
   analysisId,
-  onOpenAI,
 }: {
   projectId: string;
   analysisId: string;
-  onOpenAI: () => void;
 }) {
   const [graph, setGraph] = useState<AnalysisGraph | null>(null);
   const [explorerFiles, setExplorerFiles] = useState<ScannedFile[]>([]);
@@ -846,7 +845,7 @@ export default function ArchitectureMap({
           headerSearchTarget,
         )}
       <nav
-        className="grid shrink-0 grid-cols-3 border-b border-border xl:hidden"
+        className="grid shrink-0 grid-cols-4 border-b border-border xl:hidden"
         aria-label="Map workspace"
       >
         {(
@@ -854,6 +853,7 @@ export default function ArchitectureMap({
             ['files', 'Files'],
             ['map', 'Map'],
             ['details', 'Details'],
+            ['ai', 'AI'],
           ] as const
         ).map(([pane, label]) => (
           <button
@@ -1329,10 +1329,13 @@ export default function ArchitectureMap({
               )}
               <button
                 type="button"
-                onClick={onOpenAI}
+                onClick={() => {
+                  setWorkspacePane('ai');
+                  setDetailsCollapsed(false);
+                }}
                 className="rounded border border-border px-2 py-1 text-xs hover:bg-card"
-                aria-label="Open AI assistant"
-                title="Open AI assistant"
+                aria-label="Open AI panel"
+                title="Open AI panel"
               >
                 AI
               </button>
@@ -1466,10 +1469,29 @@ export default function ArchitectureMap({
         </div>
 
         <aside
-          className={`relative ${workspacePane === 'details' ? 'flex' : 'hidden xl:flex'} ${detailsCollapsed ? 'xl:invisible' : ''} h-full min-h-0 min-w-0 flex-col overflow-hidden border-l border-border bg-card`}
+          className={`relative ${workspacePane === 'details' || workspacePane === 'ai' ? 'flex' : 'hidden xl:flex'} ${detailsCollapsed ? 'xl:invisible' : ''} h-full min-h-0 min-w-0 flex-col overflow-hidden border-l border-border bg-card`}
         >
           <div className="flex min-h-11 items-center justify-between border-b border-border px-3">
-            <h4 className="text-sm font-semibold">Details</h4>
+            <div className="flex items-center gap-1" role="tablist" aria-label="Map side panel">
+              <button
+                className={`rounded px-2 py-1 text-sm ${workspacePane !== 'ai' ? 'bg-background font-semibold text-foreground' : 'text-muted-foreground hover:text-foreground'}`}
+                type="button"
+                role="tab"
+                aria-selected={workspacePane !== 'ai'}
+                onClick={() => setWorkspacePane('details')}
+              >
+                Details
+              </button>
+              <button
+                className={`rounded px-2 py-1 text-sm ${workspacePane === 'ai' ? 'bg-background font-semibold text-foreground' : 'text-muted-foreground hover:text-foreground'}`}
+                type="button"
+                role="tab"
+                aria-selected={workspacePane === 'ai'}
+                onClick={() => setWorkspacePane('ai')}
+              >
+                AI
+              </button>
+            </div>
             <button
               aria-label="Collapse details panel"
               className="rounded px-2 py-1 text-sm text-muted-foreground hover:bg-background hover:text-foreground"
@@ -1483,167 +1505,179 @@ export default function ArchitectureMap({
               <ChevronIcon direction="right" className="h-4 w-4" />
             </button>
           </div>
-          <div className="min-h-0 flex-1 space-y-2 overflow-auto p-2">
-            <section
-              className="rounded-md border border-border bg-card p-3"
-              aria-labelledby="selected-file-heading"
-            >
-              <h4
-                id="selected-file-heading"
-                className="text-xs font-semibold text-muted-foreground"
-              >
-                {selectedFolder ? 'Folder' : selected ? 'File' : 'Selection'}
-              </h4>
-              {selectedFolder ? (
-                <>
-                  <p className="mt-2 break-words font-mono text-sm font-medium leading-5">
-                    {selectedFolder.split('/').at(-1)}/
-                  </p>
-                  <p className="mt-1 break-words font-mono text-xs text-muted-foreground">
-                    {selectedFolder}
-                  </p>
-                  <dl className="mt-3 space-y-2 border-t border-border pt-3 text-sm">
-                    <MapCount
-                      label="Files"
-                      value={folderGraph?.totalNodes ?? selectedFolderFiles.length}
-                    />
-                    <MapCount label="Connections" value={folderGraph?.totalEdges ?? 0} />
-                  </dl>
-                  <p className="mt-3 border-t border-border pt-3 text-xs font-medium text-muted-foreground">
-                    Files in this folder
-                  </p>
-                  <ul className="mt-1 max-h-72 space-y-1 overflow-auto">
-                    {selectedFolderFiles.slice(0, 100).map((file) => (
-                      <li key={file.relativePath}>
-                        <button
-                          className="w-full truncate rounded px-2 py-1.5 text-left font-mono text-xs text-muted-foreground hover:bg-background hover:text-foreground"
-                          type="button"
-                          onClick={() => chooseFile(file.relativePath, file.language)}
-                          title={file.relativePath}
-                        >
-                          {file.relativePath}
-                        </button>
-                      </li>
-                    ))}
+          <div className="min-h-0 flex-1 overflow-auto">
+            {workspacePane === 'ai' ? (
+              <div role="tabpanel" aria-label="AI assistant" className="h-full">
+                <AIWorkspace
+                  projectId={projectId}
+                  analysisId={analysisId}
+                  mapSelectedPath={selected?.relativePath ?? null}
+                />
+              </div>
+            ) : (
+              <div role="tabpanel" aria-label="Details" className="space-y-2 overflow-auto p-2">
+                <section
+                  className="rounded-md border border-border bg-card p-3"
+                  aria-labelledby="selected-file-heading"
+                >
+                  <h4
+                    id="selected-file-heading"
+                    className="text-xs font-semibold text-muted-foreground"
+                  >
+                    {selectedFolder ? 'Folder' : selected ? 'File' : 'Selection'}
+                  </h4>
+                  {selectedFolder ? (
+                    <>
+                      <p className="mt-2 break-words font-mono text-sm font-medium leading-5">
+                        {selectedFolder.split('/').at(-1)}/
+                      </p>
+                      <p className="mt-1 break-words font-mono text-xs text-muted-foreground">
+                        {selectedFolder}
+                      </p>
+                      <dl className="mt-3 space-y-2 border-t border-border pt-3 text-sm">
+                        <MapCount
+                          label="Files"
+                          value={folderGraph?.totalNodes ?? selectedFolderFiles.length}
+                        />
+                        <MapCount label="Connections" value={folderGraph?.totalEdges ?? 0} />
+                      </dl>
+                      <p className="mt-3 border-t border-border pt-3 text-xs font-medium text-muted-foreground">
+                        Files in this folder
+                      </p>
+                      <ul className="mt-1 max-h-72 space-y-1 overflow-auto">
+                        {selectedFolderFiles.slice(0, 100).map((file) => (
+                          <li key={file.relativePath}>
+                            <button
+                              className="w-full truncate rounded px-2 py-1.5 text-left font-mono text-xs text-muted-foreground hover:bg-background hover:text-foreground"
+                              type="button"
+                              onClick={() => chooseFile(file.relativePath, file.language)}
+                              title={file.relativePath}
+                            >
+                              {file.relativePath}
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    </>
+                  ) : selected ? (
+                    <>
+                      <p className="mt-2 break-words font-mono text-sm font-medium leading-5">
+                        {selected.relativePath.split('/').at(-1)}
+                      </p>
+                      <p className="mt-1 break-words font-mono text-xs leading-5 text-muted-foreground">
+                        {selected.relativePath.includes('/')
+                          ? selected.relativePath.slice(0, selected.relativePath.lastIndexOf('/'))
+                          : 'Project root'}
+                      </p>
+                      <p className="mt-2 inline-flex items-center gap-2 text-sm text-muted-foreground">
+                        <span
+                          className="h-2 w-2 rounded-full"
+                          style={{
+                            backgroundColor:
+                              selected.language === 'typescript'
+                                ? mapPalette.typescript
+                                : mapPalette.javascript,
+                          }}
+                        />
+                        <span className="capitalize">{selected.language}</span>
+                        <span aria-hidden="true">|</span>
+                        {formatBytes(selected.sizeBytes)}
+                      </p>
+                      <dl className="mt-3 space-y-2 border-t border-border pt-3 text-sm">
+                        <MapCount label="Source lines" value={source?.lineCount ?? 0} />
+                        <MapCount label="Imported by" value={selected.inDegree} />
+                        <MapCount label="Imports" value={selected.outDegree} />
+                      </dl>
+                      {outgoingEdges.length > 0 && (
+                        <RelationshipList
+                          title="Imports"
+                          edges={outgoingEdges}
+                          pathKey="toPath"
+                          emptyText="No resolved local imports from this file."
+                          selectedRelation={highlightedRelation}
+                          onSelect={highlightRelationship}
+                        />
+                      )}
+                      {incomingEdges.length > 0 && (
+                        <RelationshipList
+                          title="Imported by"
+                          edges={incomingEdges}
+                          pathKey="fromPath"
+                          emptyText="No resolved local imports point to this file."
+                          selectedRelation={highlightedRelation}
+                          onSelect={highlightRelationship}
+                        />
+                      )}
+                      <details className="mt-4 border-t border-border pt-3 xl:hidden" open>
+                        <summary className="cursor-pointer text-sm font-semibold">
+                          Open code inspector
+                        </summary>
+                        <div className="mt-3 flex h-[min(58dvh,620px)] min-h-[280px] overflow-hidden rounded border border-border bg-background">
+                          <CodeInspector
+                            selected={selected}
+                            citationLine={
+                              citationTarget?.path === selected.relativePath
+                                ? citationTarget.line
+                                : null
+                            }
+                            source={source}
+                            sourceLines={sourceLines}
+                            sourceLoading={sourceLoading}
+                            sourceError={sourceError}
+                            outgoingEdges={outgoingEdges}
+                            visibleLineCount={visibleLineCount}
+                            onShowMore={() => setVisibleLineCount((count) => count + 180)}
+                          />
+                        </div>
+                      </details>
+                    </>
+                  ) : (
+                    <p className="mt-2 text-sm leading-5 text-muted-foreground">
+                      Choose a file or folder to see its details.
+                    </p>
+                  )}
+                </section>
+
+                <details className="rounded-md border border-border bg-card p-3">
+                  <summary className="cursor-pointer text-sm font-medium">Legend</summary>
+                  <ul className="mt-3 space-y-2 text-sm">
+                    <li className="flex items-center gap-2">
+                      <span
+                        className="h-2.5 w-2.5 rounded-full"
+                        style={{ backgroundColor: mapPalette.typescript }}
+                      />{' '}
+                      TypeScript file
+                    </li>
+                    <li className="flex items-center gap-2">
+                      <span
+                        className="h-2.5 w-2.5 rounded-full"
+                        style={{ backgroundColor: mapPalette.javascript }}
+                      />{' '}
+                      JavaScript file
+                    </li>
+                    <li className="flex items-center gap-2">
+                      <span
+                        className="h-2.5 w-2.5 rounded-sm border"
+                        style={{ borderColor: mapPalette.folder }}
+                      />{' '}
+                      Folder
+                    </li>
                   </ul>
-                </>
-              ) : selected ? (
-                <>
-                  <p className="mt-2 break-words font-mono text-sm font-medium leading-5">
-                    {selected.relativePath.split('/').at(-1)}
+                  <p className="mt-3 text-xs leading-5 text-muted-foreground">
+                    Arrows point from an importing file to the file it uses.
                   </p>
-                  <p className="mt-1 break-words font-mono text-xs leading-5 text-muted-foreground">
-                    {selected.relativePath.includes('/')
-                      ? selected.relativePath.slice(0, selected.relativePath.lastIndexOf('/'))
-                      : 'Project root'}
-                  </p>
-                  <p className="mt-2 inline-flex items-center gap-2 text-sm text-muted-foreground">
-                    <span
-                      className="h-2 w-2 rounded-full"
-                      style={{
-                        backgroundColor:
-                          selected.language === 'typescript'
-                            ? mapPalette.typescript
-                            : mapPalette.javascript,
-                      }}
-                    />
-                    <span className="capitalize">{selected.language}</span>
-                    <span aria-hidden="true">|</span>
-                    {formatBytes(selected.sizeBytes)}
-                  </p>
-                  <dl className="mt-3 space-y-2 border-t border-border pt-3 text-sm">
-                    <MapCount label="Source lines" value={source?.lineCount ?? 0} />
-                    <MapCount label="Imported by" value={selected.inDegree} />
-                    <MapCount label="Imports" value={selected.outDegree} />
-                  </dl>
-                  {outgoingEdges.length > 0 && (
-                    <RelationshipList
-                      title="Imports"
-                      edges={outgoingEdges}
-                      pathKey="toPath"
-                      emptyText="No resolved local imports from this file."
-                      selectedRelation={highlightedRelation}
-                      onSelect={highlightRelationship}
-                    />
-                  )}
-                  {incomingEdges.length > 0 && (
-                    <RelationshipList
-                      title="Imported by"
-                      edges={incomingEdges}
-                      pathKey="fromPath"
-                      emptyText="No resolved local imports point to this file."
-                      selectedRelation={highlightedRelation}
-                      onSelect={highlightRelationship}
-                    />
-                  )}
-                  <details className="mt-4 border-t border-border pt-3 xl:hidden" open>
-                    <summary className="cursor-pointer text-sm font-semibold">
-                      Open code inspector
-                    </summary>
-                    <div className="mt-3 flex h-[min(58dvh,620px)] min-h-[280px] overflow-hidden rounded border border-border bg-background">
-                      <CodeInspector
-                        selected={selected}
-                        citationLine={
-                          citationTarget?.path === selected.relativePath
-                            ? citationTarget.line
-                            : null
-                        }
-                        source={source}
-                        sourceLines={sourceLines}
-                        sourceLoading={sourceLoading}
-                        sourceError={sourceError}
-                        outgoingEdges={outgoingEdges}
-                        visibleLineCount={visibleLineCount}
-                        onShowMore={() => setVisibleLineCount((count) => count + 180)}
-                      />
-                    </div>
-                  </details>
-                </>
-              ) : (
-                <p className="mt-2 text-sm leading-5 text-muted-foreground">
-                  Choose a file or folder to see its details.
-                </p>
-              )}
-            </section>
+                </details>
 
-            <details className="rounded-md border border-border bg-card p-3">
-              <summary className="cursor-pointer text-sm font-medium">Legend</summary>
-              <ul className="mt-3 space-y-2 text-sm">
-                <li className="flex items-center gap-2">
-                  <span
-                    className="h-2.5 w-2.5 rounded-full"
-                    style={{ backgroundColor: mapPalette.typescript }}
-                  />{' '}
-                  TypeScript file
-                </li>
-                <li className="flex items-center gap-2">
-                  <span
-                    className="h-2.5 w-2.5 rounded-full"
-                    style={{ backgroundColor: mapPalette.javascript }}
-                  />{' '}
-                  JavaScript file
-                </li>
-                <li className="flex items-center gap-2">
-                  <span
-                    className="h-2.5 w-2.5 rounded-sm border"
-                    style={{ borderColor: mapPalette.folder }}
-                  />{' '}
-                  Folder
-                </li>
-              </ul>
-              <p className="mt-3 text-xs leading-5 text-muted-foreground">
-                Arrows point from an importing file to the file it uses.
-              </p>
-            </details>
-
-            <details className="rounded-md border border-border bg-card p-3">
-              <summary className="cursor-pointer text-sm font-medium">About the map</summary>
-              <p className="mt-3 text-sm leading-5 text-muted-foreground">
-                Lines show local imports resolved during the scan. External packages and unresolved
-                paths are not shown. Click a file to highlight its connections; double-click it to
-                open its focused view.
-              </p>
-            </details>
+                <details className="rounded-md border border-border bg-card p-3">
+                  <summary className="cursor-pointer text-sm font-medium">About the map</summary>
+                  <p className="mt-3 text-sm leading-5 text-muted-foreground">
+                    Lines show local imports resolved during the scan. External packages and
+                    unresolved paths are not shown. Click a file to highlight its connections;
+                    double-click it to open its focused view.
+                  </p>
+                </details>
+              </div>
+            )}
           </div>
           {!detailsCollapsed && <div {...resizeSeparator('details', -1)} />}
         </aside>
