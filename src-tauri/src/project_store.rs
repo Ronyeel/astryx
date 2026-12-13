@@ -70,6 +70,21 @@ pub async fn open(pool: &SqlitePool, id: String) -> Result<Project, CommandError
     .map_err(|error| CommandError::database("open_project", error))
 }
 
+pub async fn get_validated(pool: &SqlitePool, id: &str) -> Result<Project, CommandError> {
+    let project = sqlx::query_as::<_, Project>(
+        "SELECT id, root_path, canonical_path, display_name, created_at, updated_at \
+         FROM projects WHERE id = ?",
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|error| CommandError::database("get_project", error))?
+    .ok_or_else(CommandError::project_not_found)?;
+
+    validate_registered_directory(&project.root_path, &project.canonical_path)?;
+    Ok(project)
+}
+
 pub async fn remove(pool: &SqlitePool, id: String) -> Result<(), CommandError> {
     let result = sqlx::query("DELETE FROM projects WHERE id = ?")
         .bind(id)

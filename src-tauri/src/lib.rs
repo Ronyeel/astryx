@@ -1,3 +1,6 @@
+mod analysis_commands;
+mod analysis_control;
+mod analysis_store;
 mod commands;
 mod database;
 mod errors;
@@ -6,10 +9,12 @@ mod project_store;
 
 use serde::Serialize;
 use sqlx::SqlitePool;
+use std::sync::Arc;
 use tauri::Manager;
 
 pub(crate) struct AppState {
     pub(crate) database: SqlitePool,
+    pub(crate) analysis_control: Arc<analysis_control::AnalysisControl>,
 }
 
 #[derive(Serialize)]
@@ -48,7 +53,10 @@ pub fn run() {
             let database_path = data_directory.join("astryx.sqlite3");
             let database = tauri::async_runtime::block_on(database::connect(&database_path))?;
             tracing::info!("ASTRYX local database initialized");
-            app.manage(AppState { database });
+            app.manage(AppState {
+                database,
+                analysis_control: Arc::new(analysis_control::AnalysisControl::default()),
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -56,7 +64,14 @@ pub fn run() {
             commands::list_projects,
             commands::add_project,
             commands::open_project,
-            commands::remove_project
+            commands::remove_project,
+            analysis_commands::analyze_project,
+            analysis_commands::cancel_analysis,
+            analysis_commands::list_analysis_history,
+            analysis_commands::get_analysis,
+            analysis_commands::get_analysis_graph,
+            analysis_commands::search_analysis_files,
+            analysis_commands::get_analysis_source
         ])
         .run(tauri::generate_context!())
         .expect("failed to start ASTRYX");

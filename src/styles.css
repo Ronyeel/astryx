@@ -1,18 +1,21 @@
 @import 'tailwindcss';
 
 :root {
-  font-family: Inter, ui-sans-serif, system-ui, sans-serif;
+  font-family: 'Inter Variable', Inter, ui-sans-serif, system-ui, sans-serif;
   color-scheme: dark;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+  font-optical-sizing: auto;
+  font-weight: 400;
+  line-height: 1.5;
 
   --background: oklch(0.16 0.01 260);
   --foreground: oklch(0.96 0.01 260);
   --card: oklch(0.2 0.012 260);
   --border: oklch(0.3 0.012 260);
-  --muted-foreground: oklch(0.68 0.015 260);
+  --muted-foreground: oklch(0.73 0.015 260);
 }
 
 @theme inline {
@@ -31,4 +34,144 @@ body {
   min-width: 320px;
   min-height: 100vh;
   margin: 0;
+}
+
+button,
+summary {
+  -webkit-tap-highlight-color: transparent;
+}
+
+button:focus-visible,
+summary:focus-visible {
+  outline: 2px solid var(--foreground);
+  outline-offset: 2px;
+}
+
+::selection {
+  color: var(--background);
+  background: var(--foreground);
+}
+
+.code-graph-canvas {
+  height: clamp(440px, calc(100dvh - 300px), 1200px);
+  background-color: #101216;
+  background-image:
+    radial-gradient(circle, rgb(148 163 184 / 8%) 1px, transparent 1px),
+    radial-gradient(ellipse at 50% 45%, rgb(56 73 110 / 10%), transparent 72%);
+  background-size:
+    24px 24px,
+    auto;
+}
+
+.code-graph-canvas .react-flow__edge-path {
+  vector-effect: non-scaling-stroke;
+}
+
+.code-graph-canvas .react-flow__edge-textbg {
+  fill: #0a0e1b;
+  fill-opacity: 0.88;
+}
+
+.code-graph-canvas .react-flow__controls {
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.code-graph-canvas .react-flow__controls-button {
+  border-bottom-color: var(--border);
+  background: #191c22;
+  fill: #d0d4dc;
+}
+
+.code-graph-canvas .react-flow__controls-button:hover {
+  background: #252932;
+}
+
+.code-graph-canvas .react-flow__minimap {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.code-node {
+  position: relative;
+  display: flex;
+  width: 180px;
+  min-height: 42px;
+  align-items: center;
+  gap: 9px;
+  padding: 6px 9px;
+  border: 1px solid #373b43;
+  border-radius: 6px;
+  background: #1a1d23;
+  color: #e4e6eb;
+  transition:
+    border-color 120ms ease,
+    background-color 120ms ease;
+}
+
+.code-node:hover,
+.code-node--selected {
+  z-index: 2;
+  border-color: #777f8e;
+  background: #22262e;
+}
+
+.code-node--selected {
+  border-color: #aab8d2;
+}
+
+.code-node__dot {
+  display: block;
+  width: var(--dot-size, 10px);
+  height: var(--dot-size, 10px);
+  flex: 0 0 var(--dot-size, 10px);
+  border-radius: 50%;
+}
+
+.code-node__dot--typescript {
+  background: #72b6d9;
+}
+
+.code-node__dot--javascript {
+  background: #a997cc;
+}
+
+.code-node--selected .code-node__dot {
+  background: #e7d1a0;
+}
+
+.code-node__label {
+  display: block;
+  min-width: 0;
+}
+
+.code-node__label strong,
+.code-node__label small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.code-node__label strong {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.code-node__label small {
+  max-width: 145px;
+  color: #a9adb6;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10px;
+  line-height: 1.35;
+}
+
+.code-node__handle {
+  width: 5px !important;
+  height: 5px !important;
+  border: 0 !important;
+  background: #cbd3ea !important;
+  opacity: 0 !important;
 }

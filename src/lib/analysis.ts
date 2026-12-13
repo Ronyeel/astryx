@@ -1,0 +1,172 @@
+import { invoke } from '@tauri-apps/api/core';
+
+export interface AnalysisProgressEvent {
+  projectId: string;
+  phase: 'discovering' | 'parsing';
+  processedFiles: number;
+  totalFiles: number;
+  symbolsFound: number;
+}
+
+export interface ScannedFile {
+  relativePath: string;
+  language: 'typescript' | 'javascript';
+  sizeBytes: number;
+  parseEligible: boolean;
+}
+
+export interface ScannedSymbol {
+  name: string;
+  kind: 'function' | 'class' | 'method';
+  relativePath: string;
+  startLine: number;
+  endLine: number;
+  exported: boolean;
+}
+
+export interface ImportReference {
+  source: string;
+  relativePath: string;
+  line: number;
+  reExport: boolean;
+  resolution: 'internal' | 'external' | 'unresolved';
+  targetPath: string | null;
+}
+
+export interface DependencyEdge {
+  fromPath: string;
+  toPath: string;
+  source: string;
+  line: number;
+}
+
+export interface CircularDependencyGroup {
+  files: string[];
+}
+
+export interface AnalysisGraphNode {
+  relativePath: string;
+  language: 'typescript' | 'javascript';
+  sizeBytes: number;
+  inDegree: number;
+  outDegree: number;
+}
+
+export interface AnalysisGraphEdge {
+  fromPath: string;
+  toPath: string;
+  source: string;
+  line: number;
+}
+
+export interface AnalysisGraph {
+  totalNodes: number;
+  totalEdges: number;
+  nodes: AnalysisGraphNode[];
+  edges: AnalysisGraphEdge[];
+  focusPath: string | null;
+}
+
+export interface AnalysisSource {
+  relativePath: string;
+  content: string;
+  lineCount: number;
+}
+
+export interface AnalysisSummary {
+  analysisId: string;
+  projectId: string;
+  analyzedAt: string;
+  status: 'complete' | 'limited' | 'cancelled';
+  sourceFiles: number;
+  filesAnalyzed: number;
+  filesUnavailable: number;
+  filesTimedOut: number;
+  filesWithSyntaxErrors: number;
+  filesSkippedByLimit: number;
+  oversizedFiles: number;
+  sensitiveFilesSkipped: number;
+  symlinksSkipped: number;
+  inaccessibleEntries: number;
+  visitedDirectories: number;
+  totalSourceBytes: number;
+  symbolsFound: number;
+  importsFound: number;
+  internalDependencies: number;
+  externalImports: number;
+  unresolvedLocalImports: number;
+  circularDependencyGroups: number;
+  truncated: boolean;
+  cancelled: boolean;
+  sampleFiles: ScannedFile[];
+  sampleSymbols: ScannedSymbol[];
+  sampleImports: ImportReference[];
+  sampleEdges: DependencyEdge[];
+  circularGroups: CircularDependencyGroup[];
+}
+
+export interface AnalysisHistoryItem {
+  id: string;
+  projectId: string;
+  engineVersion: string;
+  status: 'complete' | 'limited' | 'cancelled';
+  sourceFileCount: number;
+  parsedFileCount: number;
+  filesUnavailable: number;
+  filesTimedOut: number;
+  filesSkippedByLimit: number;
+  symbolCount: number;
+  importCount: number;
+  internalDependencyCount: number;
+  externalImportCount: number;
+  unresolvedImportCount: number;
+  cycleCount: number;
+  filesWithErrors: number;
+  oversizedFileCount: number;
+  sensitiveFileCount: number;
+  symlinkCount: number;
+  inaccessibleEntryCount: number;
+  visitedDirectoryCount: number;
+  totalSourceBytes: number;
+  createdAt: string;
+}
+
+export function analyzeProject(projectId: string): Promise<AnalysisSummary> {
+  return invoke<AnalysisSummary>('analyze_project', { projectId });
+}
+
+export function cancelAnalysis(projectId: string): Promise<void> {
+  return invoke<void>('cancel_analysis', { projectId });
+}
+
+export function listAnalysisHistory(projectId: string): Promise<AnalysisHistoryItem[]> {
+  return invoke<AnalysisHistoryItem[]>('list_analysis_history', { projectId });
+}
+
+export function getAnalysis(projectId: string, analysisId: string): Promise<AnalysisSummary> {
+  return invoke<AnalysisSummary>('get_analysis', { projectId, analysisId });
+}
+
+export function getAnalysisGraph(
+  projectId: string,
+  analysisId: string,
+  focusPath: string | null = null,
+): Promise<AnalysisGraph> {
+  return invoke<AnalysisGraph>('get_analysis_graph', { projectId, analysisId, focusPath });
+}
+
+export function searchAnalysisFiles(
+  projectId: string,
+  analysisId: string,
+  query: string,
+): Promise<ScannedFile[]> {
+  return invoke<ScannedFile[]>('search_analysis_files', { projectId, analysisId, query });
+}
+
+export function getAnalysisSource(
+  projectId: string,
+  analysisId: string,
+  relativePath: string,
+): Promise<AnalysisSource> {
+  return invoke<AnalysisSource>('get_analysis_source', { projectId, analysisId, relativePath });
+}

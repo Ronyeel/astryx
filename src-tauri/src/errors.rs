@@ -57,4 +57,61 @@ impl CommandError {
             message: "The selected directory now points to a different location. Remove and add it again to register the new location.",
         }
     }
+
+    pub fn analysis_already_running() -> Self {
+        Self {
+            code: "ANALYSIS_ALREADY_RUNNING",
+            message: "A code analysis is already running.",
+        }
+    }
+
+    pub fn analysis_not_running() -> Self {
+        Self {
+            code: "ANALYSIS_NOT_RUNNING",
+            message: "There is no analysis to cancel for this project.",
+        }
+    }
+
+    pub fn analysis_not_found() -> Self {
+        Self {
+            code: "ANALYSIS_NOT_FOUND",
+            message: "This saved analysis is no longer available.",
+        }
+    }
+
+    pub fn invalid_search_query() -> Self {
+        Self {
+            code: "INVALID_SEARCH_QUERY",
+            message: "Search text must be 160 characters or fewer.",
+        }
+    }
+
+    pub fn source_not_available() -> Self {
+        Self {
+            code: "SOURCE_NOT_AVAILABLE",
+            message: "This source file is no longer available in the selected project.",
+        }
+    }
+
+    pub fn source_too_large() -> Self {
+        Self {
+            code: "SOURCE_TOO_LARGE",
+            message: "This file is too large to display in the code inspector.",
+        }
+    }
+
+    pub fn source_read_failed() -> Self {
+        Self {
+            code: "SOURCE_READ_FAILED",
+            message: "The selected source file could not be read as text.",
+        }
+    }
+
+    pub fn analysis_failed(error: impl std::fmt::Display) -> Self {
+        tracing::error!(error = %error, "Repository analysis failed");
+        Self {
+            code: "ANALYSIS_FAILED",
+            message: "The codebase could not be analyzed.",
+        }
+    }
 }

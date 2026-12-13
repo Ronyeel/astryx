@@ -3,5 +3,5 @@
   "identifier": "main-window",
   "description": "Minimal permissions for the ASTRYX main window.",
   "windows": ["main"],
-  "permissions": ["dialog:allow-open"]
+  "permissions": ["dialog:allow-open", "core:event:allow-listen", "core:event:allow-unlisten"]
 }
