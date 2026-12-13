@@ -18,6 +18,7 @@ import {
   type Viewport,
 } from '@xyflow/react';
 import type { CSSProperties } from 'react';
+// @ts-expect-error CSS side-effect import is handled by the bundler.
 import '@xyflow/react/dist/style.css';
 import {
   getAnalysisSource,

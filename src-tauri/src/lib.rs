@@ -4,6 +4,7 @@ mod analysis_store;
 mod commands;
 mod database;
 mod errors;
+mod gemini;
 mod logging;
 mod project_store;
 
@@ -72,7 +73,11 @@ pub fn run() {
             analysis_commands::get_analysis_graph,
             analysis_commands::search_analysis_files,
             analysis_commands::list_analysis_files,
-            analysis_commands::get_analysis_source
+            analysis_commands::get_analysis_source,
+            gemini::gemini_key_status,
+            gemini::save_gemini_key,
+            gemini::remove_gemini_key,
+            gemini::explain_codebase
         ])
         .run(tauri::generate_context!())
         .expect("failed to start ASTRYX");

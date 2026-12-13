@@ -1,7 +1,7 @@
 //! Conservative resolution of relative JavaScript and TypeScript imports.
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{HashMap, HashSet},
     path::{Component, Path, PathBuf},
 };
 
@@ -76,19 +76,22 @@ pub fn analyze_dependencies(
     imports: &[ImportReference],
     imports_truncated: bool,
 ) -> DependencyReport {
-    let known_paths = files
+    let mut known_paths = files
         .iter()
-        .map(|file| file.relative_path.clone())
-        .collect::<BTreeSet<_>>();
+        .map(|file| file.relative_path.as_str())
+        .collect::<Vec<_>>();
+    known_paths.sort_unstable();
     let file_languages = files
         .iter()
-        .map(|file| (file.relative_path.clone(), file.language))
-        .collect::<BTreeMap<_, _>>();
+        .map(|file| (file.relative_path.as_str(), file.language))
+        .collect::<HashMap<_, _>>();
     let mut report = DependencyReport::default();
     report.stats.imports_processed = imports.len();
     report.stats.truncated = imports_truncated;
 
-    let mut graph = BTreeMap::<String, BTreeSet<String>>::new();
+    // Borrow the already-owned paths while building the temporary graph.
+    // This avoids duplicating every path in multiple tree nodes during analysis.
+    let mut graph = HashMap::<&str, HashSet<&str>>::new();
     for reference in imports {
         if !reference.source.starts_with('.') {
             report.stats.external_imports += 1;
@@ -99,7 +102,7 @@ pub fn analyze_dependencies(
         }
 
         let importer_language = file_languages
-            .get(&reference.relative_path)
+            .get(reference.relative_path.as_str())
             .copied()
             .unwrap_or(SourceLanguage::JavaScript);
         let Some(target) = resolve_relative(
@@ -118,19 +121,19 @@ pub fn analyze_dependencies(
         };
         report.stats.internal_dependencies += 1;
         graph
-            .entry(reference.relative_path.clone())
+            .entry(reference.relative_path.as_str())
             .or_default()
-            .insert(target.clone());
+            .insert(target);
         report.edges.push(DependencyEdge {
             from_path: reference.relative_path.clone(),
-            to_path: target.clone(),
+            to_path: target.to_owned(),
             source: reference.source.clone(),
             line: reference.line,
         });
         report.imports.push(analyzed_import(
             reference,
             ImportResolution::Internal,
-            Some(target),
+            Some(target.to_owned()),
         ));
     }
 
@@ -160,12 +163,12 @@ fn analyzed_import(
     }
 }
 
-fn resolve_relative(
+fn resolve_relative<'a>(
     importer: &str,
     source: &str,
     importer_language: SourceLanguage,
-    known_paths: &BTreeSet<String>,
-) -> Option<String> {
+    known_paths: &'a [&'a str],
+) -> Option<&'a str> {
     let importer_parent = Path::new(importer).parent()?;
     let joined = importer_parent.join(source);
     let normalized = normalize_relative(&joined)?;
@@ -207,10 +210,15 @@ fn resolve_relative(
         }
     }
 
-    candidates
-        .into_iter()
-        .filter_map(|candidate| normalize_relative(&candidate))
-        .find(|candidate| known_paths.contains(candidate))
+    for candidate in candidates {
+        let Some(candidate) = normalize_relative(&candidate) else {
+            continue;
+        };
+        if let Ok(index) = known_paths.binary_search_by(|known| known.cmp(&candidate.as_str())) {
+            return known_paths.get(index).copied();
+        }
+    }
+    None
 }
 
 fn normalize_relative(path: &Path) -> Option<String> {
@@ -228,26 +236,27 @@ fn normalize_relative(path: &Path) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join("/"))
 }
 
-fn find_cycles(graph: &BTreeMap<String, BTreeSet<String>>) -> Vec<CircularDependency> {
-    let mut nodes = graph.keys().cloned().collect::<BTreeSet<_>>();
-    for targets in graph.values() {
-        nodes.extend(targets.iter().cloned());
-    }
-    let nodes = nodes.into_iter().collect::<Vec<_>>();
+fn find_cycles(graph: &HashMap<&str, HashSet<&str>>) -> Vec<CircularDependency> {
+    let mut nodes = graph.keys().copied().collect::<Vec<_>>();
+    nodes.extend(graph.values().flat_map(|targets| targets.iter().copied()));
+    nodes.sort_unstable();
+    nodes.dedup();
     let indices = nodes
         .iter()
         .enumerate()
-        .map(|(index, path)| (path.clone(), index))
-        .collect::<BTreeMap<_, _>>();
+        .map(|(index, path)| (*path, index))
+        .collect::<HashMap<_, _>>();
     let adjacency = nodes
         .iter()
         .map(|path| {
-            graph
+            let mut neighbors = graph
                 .get(path)
                 .into_iter()
-                .flatten()
+                .flat_map(|targets| targets.iter())
                 .filter_map(|target| indices.get(target).copied())
-                .collect::<Vec<_>>()
+                .collect::<Vec<_>>();
+            neighbors.sort_unstable();
+            neighbors
         })
         .collect::<Vec<_>>();
 
@@ -305,7 +314,7 @@ fn find_cycles(graph: &BTreeMap<String, BTreeSet<String>>) -> Vec<CircularDepend
         if component.len() > 1 || is_self_cycle {
             let mut files = component
                 .into_iter()
-                .map(|index| nodes[index].clone())
+                .map(|index| nodes[index].to_owned())
                 .collect::<Vec<_>>();
             files.sort();
             cycles.push(CircularDependency { files });

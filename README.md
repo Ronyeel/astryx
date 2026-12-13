@@ -1,47 +1,157 @@
 # ASTRYX
 
-ASTRYX is a local-first code intelligence desktop application. Repository source is analyzed on the user's machine; external services are not part of the core analysis path.
+**ASTRYX is a local-first code intelligence desktop application for understanding JavaScript and TypeScript codebases.**
 
-## Workspace
+Register a repository, run a structural analysis, and explore its files, symbols, dependencies, and circular imports through an interactive architecture map. ASTRYX keeps source analysis and project history on the user's machine.
 
-- `ASTRYX_MVP_MASTER_PROMPT.md` — product and engineering brief, including the visual codebase guide requirements.
-- `src/` — React and TypeScript desktop interface.
-- `src-tauri/src/` — Tauri application shell and typed command boundary.
-- `src-tauri/crates/analysis-core/` — reusable Rust analysis library, independent of Tauri.
-- `src-tauri/migrations/` — versioned SQLite schema migrations.
-- `src-tauri/capabilities/` — narrowly scoped Tauri window permissions.
-- `src/lib/` — typed frontend adapters for Tauri commands.
+## Overview
 
-The Rust workspace owns Rust crates. The root `package.json` owns the frontend toolchain; a JavaScript workspace is intentionally not configured until there is more than one JavaScript package.
+ASTRYX combines a React interface with a Tauri and Rust backend:
+
+- **Interactive architecture map** for browsing folders, files, symbols, and dependency relationships.
+- **Local structural analysis** powered by Tree-sitter.
+- **Symbol extraction** for functions, classes, and methods.
+- **Import resolution** for relative local imports, external packages, and unresolved paths.
+- **Cycle detection** for strongly connected dependency groups.
+- **Search and source inspection** for files from the most recent analysis.
+- **Persistent analysis history** backed by a local SQLite database.
+- **Cancellation and bounded processing** for large or slow repositories.
+- **Progress reporting** during discovery and parsing.
+
+## How It Works
+
+1. Select a local project directory.
+2. ASTRYX canonicalizes the path and stores the project registration.
+3. The Rust analysis core inventories supported source files while respecting repository ignore rules.
+4. Tree-sitter parses JavaScript and TypeScript syntax and extracts symbols and import references.
+5. Relative imports are resolved to local files where possible.
+6. The analysis is stored locally and rendered as an interactive architecture graph.
+
+The application supports `.js`, `.jsx`, `.ts`, and `.tsx` source files. Analysis is structural: it does not replace a compiler or language server and does not send source content to external services.
+
+## Privacy and Local Storage
+
+ASTRYX is designed to keep project data on the device:
+
+- Source analysis runs locally.
+- Project registrations and analysis snapshots are stored in SQLite in Tauri's application-local-data directory.
+- Rolling JSON logs are written to Tauri's application log directory.
+- Removing a project registration removes its saved project and analysis data; it does not delete the source directory.
+- Generated directories, sensitive files, symlinks, oversized files, and analysis limits are reported in the scan summary.
+
+## Current Scope
+
+ASTRYX provides bounded structural analysis rather than a complete language-server implementation.
+
+The current implementation:
+
+- Resolves relative imports and direct local paths.
+- Reports external package imports and unresolved local imports.
+- Displays bounded symbol, file, and dependency samples.
+- Supports package aliases and language-server-aware resolution only as future work.
+- Uses configurable limits for file count, source volume, AST nodes, parse time, and total analysis duration.
+- Exposes partial or limited results when scan limits are reached or a file cannot be processed.
+
+## Technology
+
+| Layer                 | Technology               |
+| --------------------- | ------------------------ |
+| Desktop shell         | Tauri 2                  |
+| Frontend              | React 19, TypeScript 5.9 |
+| Build and development | Vite 8                   |
+| Graph interface       | React Flow               |
+| Styling               | Tailwind CSS 4           |
+| Analysis engine       | Rust, Tree-sitter        |
+| Persistence           | SQLite, SQLx             |
+| Package manager       | pnpm                     |
 
 ## Prerequisites
 
-- Node.js 20.19 or newer.
-- pnpm 11.29.0, selected by the `packageManager` field.
-- Rust stable and Cargo.
-- Tauri's platform prerequisites for the operating system. See the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) guide.
+Install the following before building ASTRYX:
 
-## Development
+- **Node.js 20.19 or newer**
+- **pnpm 11.29.0** or a compatible pnpm release
+- **Rust stable** and Cargo
+- The platform-specific **Tauri 2 system dependencies**
+
+Follow the official [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your operating system.
+
+## Getting Started
 
 ```sh
+git clone https://github.com/Ronyeel/astryx.git
+cd astryx
 pnpm install
 pnpm tauri:dev
 ```
 
-Useful checks:
+To run the frontend outside the desktop shell:
 
 ```sh
-pnpm typecheck
-pnpm lint
-pnpm format:check
+pnpm dev
+```
+
+The browser version is suitable for interface development. Project and analysis commands require the Tauri desktop runtime.
+
+## Production Build
+
+```sh
+pnpm tauri:build
+```
+
+Tauri produces platform-specific bundles in `src-tauri/target/release/bundle/`.
+
+## Development Commands
+
+### Frontend
+
+| Command             | Purpose                               |
+| ------------------- | ------------------------------------- |
+| `pnpm dev`          | Start the Vite development server     |
+| `pnpm build`        | Type-check and build the frontend     |
+| `pnpm preview`      | Preview the production frontend build |
+| `pnpm typecheck`    | Run the TypeScript project checks     |
+| `pnpm lint`         | Run ESLint                            |
+| `pnpm format`       | Format the workspace with Prettier    |
+| `pnpm format:check` | Check workspace formatting            |
+
+### Desktop
+
+| Command            | Purpose                                           |
+| ------------------ | ------------------------------------------------- |
+| `pnpm tauri:dev`   | Start the desktop application in development mode |
+| `pnpm tauri:build` | Create platform-specific desktop bundles          |
+
+### Rust Workspace
+
+```sh
 cargo check --manifest-path src-tauri/Cargo.toml --workspace
 cargo test --manifest-path src-tauri/Cargo.toml --workspace
 ```
 
-`pnpm dev` runs the frontend in a browser for layout work; Tauri-only commands such as `app_info` require the desktop runtime.
+## Repository Layout
 
-The desktop app creates its SQLite database under Tauri's application-local-data directory and writes rolling JSON logs under the application log directory. The project screen lets users add a directory with the native folder picker, reopen registered directories, and remove a registration without deleting the user's files. A selected directory is canonicalized by Rust; duplicate canonical paths are rejected.
+```text
+.
+├── src/                         React and TypeScript application
+│   ├── components/              UI and architecture-map components
+│   └── lib/                     Typed Tauri command adapters
+├── src-tauri/
+│   ├── src/                     Tauri commands, storage, and app setup
+│   ├── crates/analysis-core/    Reusable Rust analysis engine
+│   ├── migrations/              SQLite schema migrations
+│   ├── capabilities/            Tauri window permissions
+│   └── icons/                   Application icon resources
+├── package.json                 Frontend dependencies and scripts
+└── pnpm-lock.yaml               pnpm dependency lockfile
+```
 
-The local analysis workflow inventories JavaScript and TypeScript files, then uses Tree-sitter to extract functions, classes, methods, and import references. It resolves relative imports and reports circular dependency groups. It respects repository ignore rules, skips common generated and sensitive paths, avoids following symlinks, caps files and parsing work, reports progress, and supports cancellation. Source contents stay in memory and are never sent to a service. Structural metadata and relationships are saved as local SQLite analysis snapshots, with recent history available when reopening a project. Results show bounded samples; package aliases and language-server resolution are later steps.
+## Contributing
 
-# astryx
+Contributions are welcome. Before submitting a change:
+
+1. Create a focused branch.
+2. Run the relevant frontend and Rust checks.
+3. Keep changes consistent with the existing architecture and formatting.
+4. Include tests for behavior changes to the analysis engine or persistence layer.
+5. Describe verification steps and known limitations in the pull request.
