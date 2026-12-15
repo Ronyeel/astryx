@@ -4,6 +4,30 @@
 
 Point ASTRYX at a local repository to automatically index its files, symbols, dependencies, and circular imports into a local SQLite database and explore the codebase on a custom Canvas constellation map — designed to run smoothly on modest hardware.
 
+## Install
+
+### Linux
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Ronyeel/astryx/main/scripts/install.sh | sh
+```
+
+Installs the latest `.AppImage` to `~/.local/bin/astryx` and registers the desktop launcher (`astryx://`). To install a system package instead, set `ASTRYX_FORMAT=deb` or `ASTRYX_FORMAT=rpm`.
+
+### Windows (PowerShell)
+
+```powershell
+irm https://raw.githubusercontent.com/Ronyeel/astryx/main/scripts/install.ps1 | iex
+```
+
+### Windows (Command Prompt / CMD)
+
+```cmd
+powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/Ronyeel/astryx/main/scripts/install.ps1 | iex"
+```
+
+> Installers download the latest prebuilt binary from [GitHub Releases](https://github.com/Ronyeel/astryx/releases). To pin a version, set `ASTRYX_VERSION=v0.1.0`.
+
 ## Features
 
 - **Canvas constellation map**: Custom zero-DOM HTML5 2D Canvas graph renderer with module clustering, hover blast-radius highlighting, frustum culling, inertial panning, damped wheel zoom, and 0% idle CPU usage.
