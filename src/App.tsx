@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { addProject, listProjects, openProject, removeProject, type Project } from '@/lib/projects';
@@ -11,23 +11,24 @@ import {
   type AnalysisSummary,
   type AnalysisProgressEvent,
 } from '@/lib/analysis';
+import { readErrorMessage } from '@/lib/format';
+import type { MapFocusContext } from '@/lib/gemini';
 import { getAppInfo, isDesktopRuntime } from '@/lib/tauri';
-import { RefreshIcon } from '@/components/architecture-map/Icons';
+import { RefreshIcon, TabIcon } from '@/components/architecture-map/Icons';
+import { OverviewModal, ProjectsView } from '@/components/workspace/AnalysisViews';
 import brandLogo from '@/assets/brand/astryx-logo.webp';
-import { AIWorkspace } from '@/components/AIWorkspace';
 
+const AIWorkspace = lazy(() =>
+  import('@/components/AIWorkspace').then((module) => ({ default: module.AIWorkspace })),
+);
 const ArchitectureMap = lazy(() => import('@/components/ArchitectureMap'));
 
-type WorkspacePage = 'projects' | 'overview' | 'map' | 'ai' | 'structure' | 'symbols' | 'history';
+type WorkspacePage = 'projects' | 'map' | 'ai';
 
 const workspacePages: { id: WorkspacePage; label: string }[] = [
   { id: 'projects', label: 'Projects' },
-  { id: 'overview', label: 'Overview' },
   { id: 'map', label: 'Map' },
-  { id: 'ai', label: 'AI assistant' },
-  { id: 'structure', label: 'Structure' },
-  { id: 'symbols', label: 'Files & symbols' },
-  { id: 'history', label: 'History' },
+  { id: 'ai', label: 'AI' },
 ];
 
 export default function App() {
@@ -44,6 +45,9 @@ export default function App() {
   const [analysisHistory, setAnalysisHistory] = useState<AnalysisHistoryItem[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [activePage, setActivePage] = useState<WorkspacePage>('projects');
+  const [overviewProjectId, setOverviewProjectId] = useState<string | null>(null);
+  const [mapFocus, setMapFocus] = useState<MapFocusContext | null>(null);
+  const projectRequestIdRef = useRef(0);
 
   useEffect(() => {
     if (!isDesktopRuntime()) {
@@ -56,6 +60,10 @@ export default function App() {
       setRuntimeError('The desktop bridge could not reach local storage.'),
     );
 
+    void import('@/lib/supabase')
+      .then((module) => module.initGoogleAuthListener())
+      .catch(() => undefined);
+
     void listProjects()
       .then(setProjects)
       .catch((error: unknown) => setProjectError(readErrorMessage(error)))
@@ -65,6 +73,7 @@ export default function App() {
   async function handleAddProject() {
     setBusy(true);
     setProjectError(null);
+    let addedProjectId: string | null = null;
     try {
       const selectedPath = await openDialog({
         directory: true,
@@ -76,36 +85,77 @@ export default function App() {
       const project = await addProject(selectedPath);
       setProjects(await listProjects());
       setActiveProject(project);
-      setActivePage('overview');
+      setActivePage('map');
+      setMapFocus(null);
       setAnalysisSummary(null);
       setAnalysisHistory([]);
+      addedProjectId = project.id;
     } catch (error) {
       setProjectError(readErrorMessage(error));
     } finally {
       setBusy(false);
     }
+
+    if (addedProjectId) {
+      void handleAnalyzeProject(addedProjectId);
+    }
   }
 
-  async function handleOpenProject(id: string) {
+  async function handleOpenProject(
+    id: string,
+    options?: { targetPage?: WorkspacePage; skipAutoScan?: boolean },
+  ) {
+    const requestId = ++projectRequestIdRef.current;
+    const nextPage = options?.targetPage ?? 'map';
     setBusy(true);
     setProjectError(null);
+    let shouldAutoScan = false;
     try {
       const project = await openProject(id);
+      if (requestId !== projectRequestIdRef.current) return;
       setActiveProject(project);
-      setActivePage('overview');
+      setActivePage(nextPage);
+      setMapFocus(null);
       setProjects(await listProjects());
+      if (requestId !== projectRequestIdRef.current) return;
       setAnalysisSummary(null);
       setAnalysisHistory([]);
       setHistoryLoading(true);
       const history = await listAnalysisHistory(project.id);
+      if (requestId !== projectRequestIdRef.current) return;
       setAnalysisHistory(history);
-      if (history[0]) setAnalysisSummary(await getAnalysis(project.id, history[0].id));
+      if (history[0]) {
+        const latest = await getAnalysis(project.id, history[0].id);
+        if (requestId === projectRequestIdRef.current) setAnalysisSummary(latest);
+      } else if (!options?.skipAutoScan) {
+        shouldAutoScan = true;
+      }
     } catch (error) {
-      setProjectError(readErrorMessage(error));
+      if (requestId === projectRequestIdRef.current) setProjectError(readErrorMessage(error));
     } finally {
-      setHistoryLoading(false);
-      setBusy(false);
+      if (requestId === projectRequestIdRef.current) {
+        setHistoryLoading(false);
+        setBusy(false);
+      }
     }
+
+    if (shouldAutoScan && requestId === projectRequestIdRef.current) {
+      void handleAnalyzeProject(id);
+    }
+  }
+
+  function handleViewOverview(id: string) {
+    setOverviewProjectId(id);
+    if (activeProject?.id !== id) {
+      void handleOpenProject(id, { targetPage: 'projects' });
+    }
+  }
+
+  async function handleRescanProject(id: string) {
+    if (activeProject?.id !== id) {
+      await handleOpenProject(id, { targetPage: 'projects', skipAutoScan: true });
+    }
+    void handleAnalyzeProject(id);
   }
 
   async function handleRemoveProject(id: string) {
@@ -117,9 +167,12 @@ export default function App() {
       if (activeProject?.id === id) {
         setActiveProject(null);
         setActivePage('projects');
+        setOverviewProjectId(null);
+        setMapFocus(null);
         setAnalysisSummary(null);
         setAnalysisHistory([]);
       }
+      if (overviewProjectId === id) setOverviewProjectId(null);
       setConfirmRemoveId(null);
     } catch (error) {
       setProjectError(readErrorMessage(error));
@@ -128,10 +181,10 @@ export default function App() {
     }
   }
 
-  async function handleAnalyzeProject() {
-    if (!activeProject || analysisProjectId) return;
+  async function handleAnalyzeProject(targetProjectId?: string) {
+    const projectId = targetProjectId ?? activeProject?.id;
+    if (!projectId || analysisProjectId) return;
 
-    const projectId = activeProject.id;
     setProjectError(null);
     setAnalysisSummary(null);
     setAnalysisProgress({
@@ -162,15 +215,17 @@ export default function App() {
 
   async function handleOpenAnalysis(analysisId: string) {
     if (!activeProject) return;
+    const requestId = ++projectRequestIdRef.current;
     setHistoryLoading(true);
     setProjectError(null);
     try {
-      setAnalysisSummary(await getAnalysis(activeProject.id, analysisId));
-      setActivePage('overview');
+      const summary = await getAnalysis(activeProject.id, analysisId);
+      if (requestId !== projectRequestIdRef.current) return;
+      setAnalysisSummary(summary);
     } catch (error) {
-      setProjectError(readErrorMessage(error));
+      if (requestId === projectRequestIdRef.current) setProjectError(readErrorMessage(error));
     } finally {
-      setHistoryLoading(false);
+      if (requestId === projectRequestIdRef.current) setHistoryLoading(false);
     }
   }
 
@@ -183,821 +238,361 @@ export default function App() {
     }
   }
 
+  const isMapPage = activePage === 'map';
+  const isAiPage = activePage === 'ai';
+  const isFullHeightPage = isMapPage || isAiPage;
+  const isScanningActiveProject = Boolean(activeProject && analysisProjectId === activeProject.id);
+
   return (
-    <main className="min-h-dvh w-full bg-background text-foreground">
-      <section
-        className={`w-full ${activePage === 'map' ? 'h-dvh overflow-hidden px-2 py-2 sm:px-3 lg:px-3' : 'min-h-dvh px-3 py-4 sm:px-5 lg:px-7 lg:py-5'}`}
-      >
-        <header
-          className={`border-b border-border ${activePage === 'map' ? 'flex min-h-11 items-center gap-2 pb-2 sm:gap-4' : 'pb-6'}`}
-        >
-          {activePage === 'map' ? (
-            <>
-              <div className="flex min-w-0 items-center gap-4">
-                <div className="flex shrink-0 items-center gap-2">
-                  <img className="h-7 w-7 object-contain" src={brandLogo} alt="" />
-                  <h1 className="text-lg font-semibold tracking-tight">ASTRYX</h1>
-                </div>
-                <span className="hidden text-xs text-muted-foreground sm:inline">
-                  {activeProject?.displayName ?? 'Local code intelligence'}
-                </span>
-              </div>
-              <div
-                id="map-node-search-slot"
-                className="mx-1 min-w-0 flex-1 sm:mx-3"
-                aria-label="Search map nodes"
-              />
-              <div className="flex shrink-0 items-center gap-2">
-                <nav className="flex items-center gap-1" aria-label="Project navigation">
-                  <button
-                    className="rounded border border-border px-2.5 py-1.5 text-xs hover:bg-card"
-                    type="button"
-                    onClick={() => setActivePage('overview')}
-                  >
-                    Overview
-                  </button>
-                  <button
-                    className="rounded border border-border px-2.5 py-1.5 text-xs hover:bg-card"
-                    type="button"
-                    onClick={() => setActivePage('projects')}
-                  >
-                    Projects
-                  </button>
-                </nav>
-                <button
-                  className="rounded border border-border p-1.5 text-muted-foreground hover:bg-card hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
-                  type="button"
-                  aria-label={
-                    analysisProjectId === activeProject?.id ? 'Scanning project' : 'Scan again'
-                  }
-                  title={
-                    analysisProjectId === activeProject?.id ? 'Scanning project' : 'Scan again'
-                  }
-                  onClick={() => void handleAnalyzeProject()}
-                  disabled={!activeProject || busy || Boolean(analysisProjectId)}
-                >
-                  <RefreshIcon className="h-4 w-4" />
-                </button>
-                {runtimeError && (
-                  <p
-                    className="hidden truncate text-xs text-muted-foreground sm:block"
-                    role="status"
-                  >
-                    {runtimeError}
-                  </p>
-                )}
-              </div>
-            </>
-          ) : (
-            <>
-              <div className="flex flex-wrap items-center justify-between gap-x-8 gap-y-4">
-                <div>
-                  <p className="text-xs font-medium tracking-[0.2em] text-muted-foreground">
-                    LOCAL CODE INTELLIGENCE
-                  </p>
-                  <div className="mt-2 flex items-center gap-3">
-                    <img className="h-12 w-12 object-contain" src={brandLogo} alt="" />
-                    <h1 className="text-3xl font-semibold tracking-tight">ASTRYX</h1>
-                  </div>
-                  <p className="mt-1 text-sm text-muted-foreground">
-                    Understand your codebase. Keep your code yours.
-                  </p>
-                </div>
-                <nav
-                  className="flex max-w-full flex-wrap items-center gap-1"
-                  aria-label="Main navigation"
-                >
-                  {workspacePages.map((page) => {
-                    const current = activePage === page.id;
-                    return (
-                      <button
-                        key={page.id}
-                        className={`rounded-md border px-3 py-2 text-sm transition-colors ${
-                          current
-                            ? 'border-border bg-card text-foreground'
-                            : 'border-transparent text-muted-foreground hover:border-border hover:bg-card hover:text-foreground'
-                        } disabled:cursor-not-allowed disabled:opacity-40`}
-                        type="button"
-                        aria-current={current ? 'page' : undefined}
-                        disabled={page.id !== 'projects' && !activeProject}
-                        onClick={() => setActivePage(page.id)}
-                      >
-                        {page.label}
-                      </button>
-                    );
-                  })}
-                </nav>
-              </div>
-              {runtimeError && (
-                <p className="mt-3 text-xs text-muted-foreground" role="status">
-                  {runtimeError}
-                </p>
-              )}
-            </>
-          )}
-        </header>
-
-        <div
-          className={`grid grid-cols-1 gap-4 ${activePage === 'map' ? 'mt-3 h-[calc(100dvh-5rem)] min-h-0' : 'mt-5'}`}
-        >
-          <div
-            className={`min-w-0 ${activePage === 'map' ? 'h-full min-h-0 overflow-hidden' : ''}`}
-          >
-            {!activeProject && activePage !== 'projects' && (
-              <section className="mt-8 rounded-md border border-border bg-card px-6 py-8 sm:px-8">
-                <p
-                  className={`text-xs font-medium uppercase tracking-wide text-muted-foreground ${activePage === 'map' ? 'sr-only' : ''}`}
-                >
-                  Get started
-                </p>
-                <h2 className="mt-2 text-xl font-semibold">Choose a project to explore</h2>
-                <p className="mt-2 max-w-xl text-sm leading-6 text-muted-foreground">
-                  Add a local folder to scan it on this device. Your project files are never
-                  changed.
-                </p>
-                <ol className="mt-5 grid gap-3 text-sm sm:grid-cols-3">
-                  <OnboardingStep
-                    number="1"
-                    title="Add a folder"
-                    detail="Choose a local project."
-                  />
-                  <OnboardingStep number="2" title="Scan" detail="Index supported source files." />
-                  <OnboardingStep
-                    number="3"
-                    title="Explore"
-                    detail="Review the map and findings."
-                  />
-                </ol>
-                <button
-                  className="mt-6 rounded-md border border-border bg-background px-4 py-2 text-sm font-medium hover:bg-border disabled:opacity-50"
-                  type="button"
-                  onClick={() => void handleAddProject()}
-                  disabled={busy || Boolean(runtimeError)}
-                >
-                  Add a local project
-                </button>
-              </section>
-            )}
-
-            {projectError && (
-              <div
-                className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-md border border-border bg-card px-4 py-3 text-sm"
-                role="alert"
-              >
-                <span>{projectError}</span>
-                {activeProject && !analysisProjectId && (
-                  <button
-                    type="button"
-                    className="rounded border border-border px-3 py-1.5 text-xs hover:bg-border"
-                    onClick={() => void handleOpenProject(activeProject.id)}
-                  >
-                    Retry loading project
-                  </button>
-                )}
-              </div>
-            )}
-
-            <section
-              className="py-8"
-              aria-labelledby="projects-heading"
-              hidden={activePage !== 'projects'}
+    <main
+      className={`flex w-full flex-col bg-background text-foreground ${isFullHeightPage ? 'h-dvh overflow-hidden' : 'min-h-dvh'}`}
+    >
+      <header className="sticky top-0 z-30 shrink-0 bg-card-subtle">
+        {/* Slim workbench title bar */}
+        <div className="flex h-10 items-center justify-between gap-3 border-b border-border px-3 sm:px-4">
+          <div className="flex min-w-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setActivePage(activeProject ? 'map' : 'projects')}
+              className="flex shrink-0 items-center gap-1.5 rounded py-0.5 pr-1 text-left hover:text-foreground"
+              title="ASTRYX"
             >
-              <div className="flex items-center justify-between gap-4">
-                <div>
-                  <h2 id="projects-heading" className="text-xl font-semibold tracking-tight">
-                    Projects
-                  </h2>
-                  <p className="mt-1 text-sm text-muted-foreground">
-                    Your local code folders. Analysis stays on this device.
-                  </p>
-                </div>
+              <img className="h-5 w-5 object-contain" src={brandLogo} alt="" />
+              <span className="text-xs font-semibold tracking-tight">ASTRYX</span>
+            </button>
+            {activeProject && (
+              <>
+                <span className="text-border-strong select-none text-xs" aria-hidden="true">
+                  /
+                </span>
                 <button
-                  className="rounded-md border border-border bg-card px-4 py-2 text-sm font-medium hover:bg-border disabled:cursor-not-allowed disabled:opacity-50"
                   type="button"
-                  onClick={() => void handleAddProject()}
-                  disabled={busy || Boolean(analysisProjectId) || Boolean(runtimeError)}
+                  onClick={() => setActivePage('projects')}
+                  className="min-w-0 max-w-44 truncate rounded px-1.5 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-card hover:text-foreground sm:max-w-64"
+                  title={activeProject.rootPath}
                 >
-                  Add project
+                  {activeProject.displayName}
                 </button>
-              </div>
-
-              <div className="mt-5 overflow-hidden rounded-md border border-border">
-                {loadingProjects ? (
-                  <p className="px-4 py-6 text-sm text-muted-foreground">Loading projects…</p>
-                ) : projects.length === 0 ? (
-                  <div className="px-4 py-8">
-                    <p className="text-sm font-medium">No projects yet</p>
-                    <p className="mt-1 text-sm text-muted-foreground">
-                      Add a local folder to keep it in your project list.
-                    </p>
-                  </div>
-                ) : (
-                  <ul className="divide-y divide-border">
-                    {projects.map((project) => (
-                      <li
-                        key={project.id}
-                        className={`flex flex-wrap items-center justify-between gap-4 px-4 py-4 ${activeProject?.id === project.id ? 'bg-card' : ''}`}
-                        aria-current={activeProject?.id === project.id ? 'true' : undefined}
-                      >
-                        <div className="min-w-0">
-                          <p className="truncate text-sm font-medium">{project.displayName}</p>
-                          <p className="mt-1 truncate font-mono text-xs text-muted-foreground">
-                            {project.rootPath}
-                          </p>
-                        </div>
-                        <div className="flex shrink-0 items-center gap-2">
-                          {confirmRemoveId === project.id ? (
-                            <>
-                              <span className="text-xs text-muted-foreground">
-                                Remove this folder from ASTRYX? Its files will stay untouched.
-                              </span>
-                              <button
-                                className="rounded border border-border px-3 py-1.5 text-xs hover:bg-border disabled:opacity-50"
-                                type="button"
-                                disabled={busy || Boolean(analysisProjectId)}
-                                onClick={() => void handleRemoveProject(project.id)}
-                              >
-                                Remove project
-                              </button>
-                              <button
-                                className="rounded border border-border px-3 py-1.5 text-xs hover:bg-border"
-                                type="button"
-                                onClick={() => setConfirmRemoveId(null)}
-                              >
-                                Cancel
-                              </button>
-                            </>
-                          ) : (
-                            <>
-                              <button
-                                className="rounded border border-border px-3 py-1.5 text-xs hover:bg-border disabled:opacity-50"
-                                type="button"
-                                disabled={
-                                  busy ||
-                                  Boolean(analysisProjectId) ||
-                                  activeProject?.id === project.id
-                                }
-                                onClick={() => void handleOpenProject(project.id)}
-                              >
-                                {activeProject?.id === project.id
-                                  ? 'Current project'
-                                  : 'Open project'}
-                              </button>
-                              <button
-                                className="rounded border border-border px-3 py-1.5 text-xs text-muted-foreground hover:bg-border disabled:opacity-50"
-                                type="button"
-                                disabled={busy || Boolean(analysisProjectId)}
-                                onClick={() => setConfirmRemoveId(project.id)}
-                              >
-                                Remove
-                              </button>
-                            </>
-                          )}
-                        </div>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            </section>
-
-            {activeProject && (
-              <section
-                className={`rounded-md border border-border bg-card ${activePage === 'map' ? 'mt-0 flex h-full min-h-0 flex-col overflow-hidden border-0 bg-transparent p-0' : 'mt-8 p-5'}`}
-                aria-live="polite"
-                hidden={activePage === 'projects'}
-              >
-                <p
-                  className={`text-xs font-medium uppercase tracking-wide text-muted-foreground ${activePage === 'map' ? 'sr-only' : ''}`}
-                  hidden={activePage === 'ai'}
-                >
-                  {workspacePages.find((page) => page.id === activePage)?.label ?? 'Project'}
-                </p>
-                <div
-                  className={`flex flex-wrap items-start justify-between gap-4 ${activePage === 'map' || activePage === 'ai' ? 'hidden' : 'mt-2'}`}
-                >
-                  <div className="min-w-0">
-                    <h2 className={`${activePage === 'map' ? 'text-sm' : 'text-lg'} font-semibold`}>
-                      {activeProject.displayName}
-                    </h2>
-                    <p
-                      className={`mt-1 break-all font-mono text-xs text-muted-foreground ${activePage === 'map' ? 'hidden xl:block' : ''}`}
-                    >
-                      {activeProject.rootPath}
-                    </p>
-                  </div>
-                  <button
-                    className={`rounded border border-border px-3 py-1.5 text-xs text-muted-foreground hover:bg-border ${activePage === 'map' ? 'hidden' : ''}`}
-                    type="button"
-                    onClick={() => setActivePage('projects')}
-                  >
-                    Change project
-                  </button>
-                </div>
-                {!analysisSummary && !historyLoading && activePage !== 'ai' && (
-                  <p className="mt-4 rounded border border-border px-4 py-3 text-sm text-muted-foreground">
-                    {analysisHistory.length === 0
-                      ? 'No scan has been saved for this project yet. Start a scan to build its local map.'
-                      : 'The saved scan could not be loaded. Retry loading the project or run a fresh scan.'}
-                  </p>
-                )}
-                {(activePage === 'ai'
-                  ? analysisProjectId === activeProject.id
-                  : activePage !== 'map' || analysisProjectId === activeProject.id) && (
-                  <div
-                    className={`flex flex-wrap items-center gap-3 ${activePage === 'map' ? 'shrink-0 py-2' : activePage === 'ai' ? 'mt-0' : 'mt-4 border-t border-border pt-4'}`}
-                  >
-                    {activePage !== 'map' && activePage !== 'ai' && (
-                      <button
-                        className="rounded-md border border-border px-3 py-2 text-sm font-medium hover:bg-border disabled:cursor-not-allowed disabled:opacity-50"
-                        type="button"
-                        onClick={() => void handleAnalyzeProject()}
-                        disabled={Boolean(analysisProjectId) || busy}
-                      >
-                        {analysisProjectId === activeProject.id
-                          ? 'Scanning…'
-                          : analysisHistory.length > 0
-                            ? 'Scan again'
-                            : 'Scan project'}
-                      </button>
-                    )}
-                    {analysisProjectId === activeProject.id && (
-                      <>
-                        <div className="min-w-48 flex-1" role="status" aria-live="polite">
-                          <p className="text-sm text-muted-foreground">
-                            {analysisProgress?.phase === 'parsing'
-                              ? `Scanning ${analysisProgress.processedFiles.toLocaleString()} of ${analysisProgress.totalFiles.toLocaleString()} files | ${analysisProgress.symbolsFound.toLocaleString()} symbols found`
-                              : `Finding source files${analysisProgress?.processedFiles ? ` | ${analysisProgress.processedFiles.toLocaleString()} found` : '…'}`}
-                          </p>
-                          {analysisProgress?.phase === 'parsing' ? (
-                            <progress
-                              className="mt-2 h-1.5 w-full accent-foreground"
-                              max={Math.max(analysisProgress.totalFiles, 1)}
-                              value={analysisProgress.processedFiles}
-                              aria-label="Scan progress"
-                            />
-                          ) : (
-                            <progress
-                              className="mt-2 h-1.5 w-full accent-foreground"
-                              aria-label="Finding source files"
-                            />
-                          )}
-                        </div>
-                        <button
-                          className="rounded-md border border-border px-3 py-2 text-sm text-muted-foreground hover:bg-border"
-                          type="button"
-                          onClick={() => void handleCancelAnalysis()}
-                        >
-                          Cancel
-                        </button>
-                      </>
-                    )}
-                  </div>
-                )}
-
-                {analysisSummary?.projectId === activeProject.id && (
-                  <div
-                    className={`${activePage === 'map' ? 'mt-0 flex min-h-0 flex-1 flex-col overflow-hidden' : activePage === 'ai' ? 'mt-0' : 'mt-5 border-t border-border pt-4'}`}
-                    aria-live="polite"
-                  >
-                    {activePage === 'ai' && (
-                      <AIWorkspace
-                        projectId={activeProject.id}
-                        analysisId={analysisSummary.analysisId}
-                      />
-                    )}
-
-                    {activePage === 'overview' && (
-                      <>
-                        <div className="flex flex-wrap items-baseline justify-between gap-2">
-                          <h3 className="text-sm font-semibold">
-                            {analysisSummary.cancelled ? 'Partial scan' : 'Latest scan'}
-                          </h3>
-                          <span className="text-xs text-muted-foreground">
-                            {analysisSummary.truncated
-                              ? 'Some results were limited for safety'
-                              : 'Saved on this device'}
-                          </span>
-                        </div>
-                        <p className="mt-2 text-sm text-muted-foreground">
-                          A structural summary of supported JavaScript and TypeScript files. Source
-                          code stays on this device.
-                        </p>
-                        <dl className="mt-4 grid grid-cols-2 gap-px overflow-hidden rounded border border-border bg-border sm:grid-cols-3 xl:grid-cols-5">
-                          <Metric label="Source files" value={analysisSummary.sourceFiles} />
-                          <Metric label="Symbols" value={analysisSummary.symbolsFound} />
-                          <Metric label="Files parsed" value={analysisSummary.filesAnalyzed} />
-                          <Metric
-                            label="Resolved links"
-                            value={analysisSummary.internalDependencies}
-                          />
-                          <Metric label="Cycles" value={analysisSummary.circularDependencyGroups} />
-                        </dl>
-                        <div className="mt-5 grid gap-3 sm:grid-cols-2">
-                          <InfoCard
-                            title="Imports"
-                            value={`${analysisSummary.externalImports.toLocaleString()} external / ${analysisSummary.unresolvedLocalImports.toLocaleString()} unresolved`}
-                            detail="Unresolved relative paths can include aliases or package configuration not handled by this scan."
-                          />
-                          <InfoCard
-                            title="Scan completed"
-                            value={formatDate(analysisSummary.analyzedAt)}
-                            detail={`${analysisSummary.visitedDirectories.toLocaleString()} directories visited / ${formatBytes(analysisSummary.totalSourceBytes)} inspected`}
-                          />
-                        </div>
-                        <button
-                          type="button"
-                          className="mt-4 text-sm font-medium underline underline-offset-4 decoration-border hover:decoration-foreground"
-                          onClick={() => setActivePage('map')}
-                        >
-                          Open dependency map
-                        </button>
-                      </>
-                    )}
-
-                    {activePage === 'symbols' && analysisSummary.sampleSymbols.length > 0 ? (
-                      <section className="mt-5" aria-labelledby="symbols-heading">
-                        <div className="flex items-baseline justify-between gap-3">
-                          <h4 id="symbols-heading" className="text-sm font-semibold">
-                            Functions and classes
-                          </h4>
-                          <span className="text-xs text-muted-foreground">
-                            Showing {analysisSummary.sampleSymbols.length} of{' '}
-                            {analysisSummary.symbolsFound.toLocaleString()}
-                          </span>
-                        </div>
-                        <ul className="mt-2 max-h-72 divide-y divide-border overflow-auto rounded border border-border">
-                          {analysisSummary.sampleSymbols.map((symbol) => (
-                            <li
-                              className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 text-sm"
-                              key={`${symbol.relativePath}:${symbol.startLine}:${symbol.name}`}
-                            >
-                              <span className="flex min-w-0 items-center gap-2">
-                                <span className="rounded bg-background px-1.5 py-0.5 text-[11px] text-muted-foreground">
-                                  {symbol.kind}
-                                </span>
-                                <span className="truncate font-medium">{symbol.name}</span>
-                                {symbol.exported && (
-                                  <span className="text-xs text-muted-foreground">exported</span>
-                                )}
-                              </span>
-                              <span className="max-w-full truncate font-mono text-xs text-muted-foreground">
-                                {symbol.relativePath}:{symbol.startLine}
-                              </span>
-                            </li>
-                          ))}
-                        </ul>
-                      </section>
-                    ) : activePage === 'symbols' ? (
-                      <p className="mt-5 rounded border border-border px-3 py-3 text-sm text-muted-foreground">
-                        {analysisSummary.sourceFiles === 0
-                          ? 'No supported JavaScript or TypeScript files were found.'
-                          : 'No functions or classes were found in the supported source files.'}
-                      </p>
-                    ) : null}
-
-                    {activePage === 'structure' && (
-                      <section aria-labelledby="structure-heading">
-                        <div className="flex flex-wrap items-baseline justify-between gap-3">
-                          <div>
-                            <h3 id="structure-heading" className="text-base font-semibold">
-                              Structural checks
-                            </h3>
-                            <p className="mt-1 text-sm text-muted-foreground">
-                              Measured patterns from resolved local imports and scan limits.
-                            </p>
-                          </div>
-                          <span className="text-xs text-muted-foreground">
-                            {analysisSummary.circularDependencyGroups} cycles detected
-                          </span>
-                        </div>
-                        {(analysisSummary.oversizedFiles > 0 ||
-                          analysisSummary.filesSkippedByLimit > 0 ||
-                          analysisSummary.filesWithSyntaxErrors > 0 ||
-                          analysisSummary.filesTimedOut > 0 ||
-                          analysisSummary.filesUnavailable > 0) && (
-                          <ul className="mt-4 divide-y divide-border rounded border border-border">
-                            {analysisSummary.oversizedFiles > 0 && (
-                              <li className="px-3 py-3 text-sm">
-                                {analysisSummary.oversizedFiles} file(s) exceeded the 2 MB scan
-                                limit.
-                              </li>
-                            )}
-                            {analysisSummary.filesSkippedByLimit > 0 && (
-                              <li className="px-3 py-3 text-sm">
-                                {analysisSummary.filesSkippedByLimit} file(s) were skipped to keep
-                                the scan bounded.
-                              </li>
-                            )}
-                            {analysisSummary.filesWithSyntaxErrors > 0 && (
-                              <li className="px-3 py-3 text-sm">
-                                {analysisSummary.filesWithSyntaxErrors} file(s) had syntax errors;
-                                extracted structure may be partial.
-                              </li>
-                            )}
-                            {(analysisSummary.filesTimedOut > 0 ||
-                              analysisSummary.filesUnavailable > 0) && (
-                              <li className="px-3 py-3 text-sm">
-                                {analysisSummary.filesTimedOut} file(s) timed out |{' '}
-                                {analysisSummary.filesUnavailable} became unavailable during
-                                scanning.
-                              </li>
-                            )}
-                          </ul>
-                        )}
-                        {analysisSummary.circularGroups.length > 0 ? (
-                          <section className="mt-5" aria-labelledby="cycles-heading">
-                            <h4 id="cycles-heading" className="text-sm font-semibold">
-                              Circular dependencies
-                            </h4>
-                            <ul className="mt-2 divide-y divide-border rounded border border-border">
-                              {analysisSummary.circularGroups.map((group, index) => (
-                                <li className="px-3 py-3" key={`${group.files.join('|')}:${index}`}>
-                                  <p className="text-xs font-medium text-muted-foreground">
-                                    Cycle {index + 1}
-                                  </p>
-                                  <p className="mt-1 break-words font-mono text-xs leading-6">
-                                    {group.files.join('  ↔  ')}
-                                  </p>
-                                </li>
-                              ))}
-                            </ul>
-                            {analysisSummary.circularDependencyGroups >
-                              analysisSummary.circularGroups.length && (
-                              <p className="mt-2 text-xs text-muted-foreground">
-                                Showing {analysisSummary.circularGroups.length} of{' '}
-                                {analysisSummary.circularDependencyGroups} groups.
-                              </p>
-                            )}
-                          </section>
-                        ) : (
-                          <p className="mt-4 rounded border border-border px-3 py-4 text-sm text-muted-foreground">
-                            No circular dependencies were found in the resolved imports for this
-                            scan.
-                          </p>
-                        )}
-                        <p className="mt-4 text-xs text-muted-foreground">
-                          A structural signal is evidence for review, not a claim that the design is
-                          wrong.
-                        </p>
-                      </section>
-                    )}
-                    {activePage === 'map' && (
-                      <Suspense
-                        fallback={
-                          <p
-                            className="mt-6 rounded border border-border px-4 py-5 text-sm text-muted-foreground"
-                            role="status"
-                          >
-                            Loading the dependency map…
-                          </p>
-                        }
-                      >
-                        <ArchitectureMap
-                          key={analysisSummary.analysisId}
-                          projectId={activeProject.id}
-                          analysisId={analysisSummary.analysisId}
-                        />
-                      </Suspense>
-                    )}
-
-                    {activePage === 'ai' && analysisSummary?.projectId !== activeProject.id && (
-                      <section className="mt-5 rounded-lg border border-border bg-background p-5 sm:p-6">
-                        <h3 className="text-lg font-semibold">Scan this project to get started</h3>
-                        <p className="mt-2 max-w-2xl text-sm leading-6 text-muted-foreground">
-                          ASTRYX AI explains the latest local analysis. Run a scan first; your files
-                          remain on this device unless you request an AI explanation.
-                        </p>
-                        <button
-                          className="mt-4 rounded-md border border-border px-4 py-2 text-sm font-medium hover:bg-card disabled:opacity-50"
-                          type="button"
-                          onClick={() => void handleAnalyzeProject()}
-                          disabled={Boolean(analysisProjectId) || busy}
-                        >
-                          {analysisProjectId === activeProject.id ? 'Scanning…' : 'Scan project'}
-                        </button>
-                      </section>
-                    )}
-
-                    {activePage === 'symbols' && (
-                      <details className="mt-5 border-t border-border pt-4">
-                        <summary className="cursor-pointer text-sm font-medium">
-                          Imports and scanned files
-                        </summary>
-                        {analysisSummary.sampleImports.length > 0 && (
-                          <>
-                            <h5 className="mt-4 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                              Imports
-                            </h5>
-                            <ul className="mt-2 max-h-48 divide-y divide-border overflow-auto rounded border border-border">
-                              {analysisSummary.sampleImports.map((reference, index) => (
-                                <li
-                                  className="flex flex-wrap justify-between gap-x-4 gap-y-1 px-3 py-2 text-xs"
-                                  key={`${reference.relativePath}:${reference.line}:${index}`}
-                                >
-                                  <span className="min-w-0 truncate font-mono">
-                                    {reference.source}
-                                  </span>
-                                  <span className="text-muted-foreground">
-                                    {reference.resolution}
-                                  </span>
-                                  <span className="font-mono text-muted-foreground">
-                                    {reference.relativePath}:{reference.line}
-                                  </span>
-                                </li>
-                              ))}
-                            </ul>
-                          </>
-                        )}
-                        {analysisSummary.sampleEdges.length > 0 && (
-                          <>
-                            <h5 className="mt-4 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                              Resolved local dependencies
-                            </h5>
-                            <ul className="mt-2 max-h-48 divide-y divide-border overflow-auto rounded border border-border">
-                              {analysisSummary.sampleEdges.map((edge, index) => (
-                                <li
-                                  className="flex flex-wrap justify-between gap-x-4 gap-y-1 px-3 py-2 text-xs"
-                                  key={`${edge.fromPath}:${edge.line}:${index}`}
-                                >
-                                  <span className="min-w-0 truncate font-mono">
-                                    {edge.fromPath}
-                                  </span>
-                                  <span className="shrink-0 text-muted-foreground">→</span>
-                                  <span className="min-w-0 truncate font-mono">{edge.toPath}</span>
-                                </li>
-                              ))}
-                            </ul>
-                          </>
-                        )}
-                        {analysisSummary.unresolvedLocalImports > 0 && (
-                          <p className="mt-3 text-xs text-muted-foreground">
-                            Relative imports that could not be matched may use path aliases or
-                            package configuration, which this version does not resolve yet.
-                          </p>
-                        )}
-                        {analysisSummary.sampleFiles.length > 0 && (
-                          <ul className="mt-3 max-h-48 divide-y divide-border overflow-auto rounded border border-border">
-                            {analysisSummary.sampleFiles.map((file) => (
-                              <li
-                                className="flex items-center justify-between gap-3 px-3 py-2 font-mono text-xs"
-                                key={file.relativePath}
-                              >
-                                <span className="min-w-0 truncate">{file.relativePath}</span>
-                                <span className="shrink-0 text-muted-foreground">
-                                  {formatBytes(file.sizeBytes)}
-                                </span>
-                              </li>
-                            ))}
-                          </ul>
-                        )}
-                        {analysisSummary.sampleFiles.length < analysisSummary.sourceFiles && (
-                          <p className="mt-2 text-xs text-muted-foreground">
-                            The file list is limited to the first{' '}
-                            {analysisSummary.sampleFiles.length} entries.
-                          </p>
-                        )}
-                      </details>
-                    )}
-                  </div>
-                )}
-              </section>
+              </>
             )}
+          </div>
 
+          {isMapPage && (
+            <div
+              id="map-node-search-slot"
+              className="mx-1 min-w-0 max-w-lg flex-1 sm:mx-3"
+              aria-label="Search map nodes"
+            />
+          )}
+
+          <div className="flex shrink-0 items-center gap-2">
             {activeProject && (
-              <section
-                className="mt-5 rounded-md border border-border p-5"
-                aria-labelledby="history-heading"
-                hidden={activePage !== 'history'}
+              <button
+                className="inline-flex items-center gap-1.5 rounded border border-border bg-card px-2 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:border-border-strong hover:text-foreground disabled:opacity-45"
+                type="button"
+                aria-label={isScanningActiveProject ? 'Scanning project' : 'Rescan project'}
+                title={isScanningActiveProject ? 'Scanning project' : 'Rescan project'}
+                onClick={() => void handleAnalyzeProject()}
+                disabled={busy || Boolean(analysisProjectId)}
               >
-                <div className="flex flex-wrap items-baseline justify-between gap-3">
-                  <div>
-                    <h2 id="history-heading" className="text-base font-semibold">
-                      Analysis history
-                    </h2>
-                    <p className="mt-1 text-sm text-muted-foreground">
-                      Saved on this device. Select a previous run to review its results.
-                    </p>
-                  </div>
-                  {historyLoading && (
-                    <span className="text-xs text-muted-foreground" role="status">
-                      Loading saved results…
-                    </span>
-                  )}
-                </div>
-                {analysisHistory.length > 0 ? (
-                  <ul className="mt-4 divide-y divide-border rounded border border-border">
-                    {analysisHistory.map((item) => (
-                      <li
-                        className="flex flex-wrap items-center justify-between gap-3 px-3 py-3"
-                        key={item.id}
-                      >
-                        <div>
-                          <p className="text-sm font-medium">
-                            {formatDate(item.createdAt)}
-                            {analysisSummary?.analysisId === item.id && (
-                              <span className="ml-2 text-xs font-normal text-muted-foreground">
-                                Viewing
-                              </span>
-                            )}
-                          </p>
-                          <button
-                            className="shrink-0 rounded border border-border px-2.5 py-1 text-xs text-muted-foreground hover:bg-card hover:text-foreground"
-                            type="button"
-                            onClick={() => setActivePage(activeProject ? 'overview' : 'projects')}
-                          >
-                            {activeProject ? 'Workspace' : 'Projects'}
-                          </button>
-                          <p className="mt-1 text-xs text-muted-foreground">
-                            {item.sourceFileCount.toLocaleString()} files |{' '}
-                            {item.symbolCount.toLocaleString()} symbols |{' '}
-                            {item.internalDependencyCount.toLocaleString()} local links |{' '}
-                            {item.cycleCount.toLocaleString()} cycles | {item.status}
-                          </p>
-                        </div>
-                        <button
-                          className="rounded border border-border px-3 py-1.5 text-xs hover:bg-border disabled:opacity-50"
-                          type="button"
-                          disabled={historyLoading || analysisSummary?.analysisId === item.id}
-                          onClick={() => void handleOpenAnalysis(item.id)}
-                        >
-                          View results
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                ) : !historyLoading ? (
-                  <p className="mt-4 text-sm text-muted-foreground">
-                    No saved analyses yet. Your first run will appear here.
-                  </p>
-                ) : null}
-              </section>
+                <RefreshIcon
+                  className={`h-3 w-3 ${isScanningActiveProject ? 'animate-spin' : ''}`}
+                />
+                <span className="hidden sm:inline">
+                  {isScanningActiveProject ? 'Scanning' : 'Rescan'}
+                </span>
+              </button>
             )}
           </div>
         </div>
+
+        {/* VS Code-style flush editor tab bar */}
+        <nav
+          className="flex h-9 items-stretch overflow-x-auto bg-card-subtle"
+          role="tablist"
+          aria-label="Workspace tabs"
+        >
+          {workspacePages.map((page) => {
+            const current = activePage === page.id;
+            const disabled = page.id !== 'projects' && !activeProject;
+            return (
+              <button
+                key={page.id}
+                role="tab"
+                type="button"
+                aria-selected={current}
+                aria-current={current ? 'page' : undefined}
+                disabled={disabled}
+                onClick={() => setActivePage(page.id)}
+                className={`group relative flex shrink-0 items-center gap-2 border-r border-b px-3.5 text-xs font-medium transition-colors ${
+                  current
+                    ? 'border-r-border border-b-background bg-background text-foreground'
+                    : 'border-r-border border-b-border bg-card-subtle text-muted-foreground hover:bg-card hover:text-foreground'
+                } disabled:opacity-35 disabled:hover:bg-card-subtle disabled:hover:text-muted-foreground`}
+              >
+                {current && (
+                  <span
+                    className="pointer-events-none absolute inset-x-0 top-0 h-[2px] bg-accent"
+                    aria-hidden="true"
+                  />
+                )}
+                <TabIcon
+                  name={page.id}
+                  className={`h-3.5 w-3.5 shrink-0 ${current ? 'text-accent' : 'text-muted-foreground group-hover:text-foreground'}`}
+                />
+                <span>{page.label}</span>
+              </button>
+            );
+          })}
+          <div
+            className="min-w-4 flex-1 border-b border-border bg-card-subtle"
+            aria-hidden="true"
+          />
+        </nav>
+      </header>
+
+      {runtimeError && (
+        <div
+          className="border-b border-border bg-card-subtle px-4 py-2 text-xs text-muted-foreground"
+          role="status"
+        >
+          {runtimeError}
+        </div>
+      )}
+
+      {isScanningActiveProject && (
+        <div
+          className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-card px-4 py-2"
+          role="status"
+          aria-live="polite"
+        >
+          <div className="flex min-w-48 flex-1 items-center gap-3">
+            <span className="text-xs font-medium text-foreground">
+              {analysisProgress?.phase === 'parsing'
+                ? `Indexing ${analysisProgress.processedFiles.toLocaleString()} of ${analysisProgress.totalFiles.toLocaleString()} files`
+                : `Discovering source files${analysisProgress?.processedFiles ? ` (${analysisProgress.processedFiles.toLocaleString()})` : '…'}`}
+            </span>
+            {analysisProgress?.phase === 'parsing' && (
+              <span className="hidden text-xs tabular-nums text-muted-foreground sm:inline">
+                {analysisProgress.symbolsFound.toLocaleString()} symbols
+              </span>
+            )}
+            <div className="h-1 max-w-xs flex-1 overflow-hidden rounded-full bg-border">
+              {analysisProgress?.phase === 'parsing' ? (
+                <div
+                  className="h-full bg-accent transition-[width] duration-150"
+                  style={{
+                    width: `${Math.min(100, Math.round((analysisProgress.processedFiles / Math.max(analysisProgress.totalFiles, 1)) * 100))}%`,
+                  }}
+                />
+              ) : (
+                <div className="h-full w-1/3 bg-accent/70" />
+              )}
+            </div>
+          </div>
+          <button
+            className="rounded-md border border-border px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:border-border-strong hover:text-foreground"
+            type="button"
+            onClick={() => void handleCancelAnalysis()}
+          >
+            Cancel
+          </button>
+        </div>
+      )}
+
+      <section
+        className={
+          isMapPage
+            ? 'flex min-h-0 flex-1 flex-col overflow-hidden px-2 py-2 sm:px-3'
+            : isAiPage
+              ? 'flex min-h-0 flex-1 flex-col overflow-hidden'
+              : 'mx-auto w-full max-w-5xl flex-1 px-4 py-6 sm:px-6 lg:py-8'
+        }
+      >
+        {projectError && (
+          <div
+            className="mb-5 flex shrink-0 flex-wrap items-center justify-between gap-3 rounded-lg border border-rose-500/30 bg-rose-950/20 px-4 py-3 text-sm text-rose-200"
+            role="alert"
+          >
+            <span>{projectError}</span>
+            {activeProject && !analysisProjectId && (
+              <button
+                type="button"
+                className="rounded-md border border-rose-500/40 px-2.5 py-1 text-xs font-medium text-rose-100 hover:bg-rose-950/40"
+                onClick={() => void handleOpenProject(activeProject.id)}
+              >
+                Retry
+              </button>
+            )}
+          </div>
+        )}
+
+        <ProjectsView
+          hidden={activePage !== 'projects'}
+          loadingProjects={loadingProjects}
+          projects={projects}
+          activeProjectId={activeProject?.id ?? null}
+          confirmRemoveId={confirmRemoveId}
+          busy={busy}
+          hasRunningAnalysis={Boolean(analysisProjectId)}
+          hasRuntimeError={Boolean(runtimeError)}
+          onAddProject={() => void handleAddProject()}
+          onOpenProject={(id) => void handleOpenProject(id)}
+          onViewOverview={handleViewOverview}
+          onRescanProject={(id) => void handleRescanProject(id)}
+          onConfirmRemove={setConfirmRemoveId}
+          onRemoveProject={(id) => void handleRemoveProject(id)}
+        />
+
+        {activeProject && activePage !== 'projects' && (
+          <div
+            className={isFullHeightPage ? 'flex min-h-0 flex-1 flex-col overflow-hidden' : ''}
+            aria-live="polite"
+          >
+            {!analysisSummary &&
+              !historyLoading &&
+              !isScanningActiveProject &&
+              activePage !== 'ai' && (
+                <div className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-border bg-card px-5 py-4">
+                  <p className="text-sm text-muted-foreground">
+                    {analysisHistory.length === 0
+                      ? 'No scan has been saved for this project yet.'
+                      : 'The saved scan could not be loaded.'}
+                  </p>
+                  <button
+                    className="rounded-md bg-foreground px-3.5 py-1.5 text-xs font-medium text-background transition-opacity hover:opacity-90 disabled:opacity-50"
+                    type="button"
+                    onClick={() => void handleAnalyzeProject()}
+                    disabled={Boolean(analysisProjectId) || busy}
+                  >
+                    Run scan
+                  </button>
+                </div>
+              )}
+
+            {analysisSummary?.projectId === activeProject.id && (
+              <>
+                {activePage === 'ai' && (
+                  <Suspense
+                    fallback={
+                      <p
+                        className="rounded-lg border border-border bg-card px-4 py-5 text-sm text-muted-foreground"
+                        role="status"
+                      >
+                        Loading Architecture AI…
+                      </p>
+                    }
+                  >
+                    <AIWorkspace
+                      projectId={activeProject.id}
+                      analysisId={analysisSummary.analysisId}
+                      projectName={activeProject.displayName}
+                      mapSelectedPath={mapFocus?.selectedPath ?? null}
+                      mapFocus={mapFocus}
+                    />
+                  </Suspense>
+                )}
+
+                {activePage === 'map' && (
+                  <Suspense
+                    fallback={
+                      <p
+                        className="mt-4 rounded-lg border border-border bg-card px-4 py-5 text-sm text-muted-foreground"
+                        role="status"
+                      >
+                        Loading dependency map…
+                      </p>
+                    }
+                  >
+                    <ArchitectureMap
+                      key={analysisSummary.analysisId}
+                      projectId={activeProject.id}
+                      analysisId={analysisSummary.analysisId}
+                      onFocusChange={setMapFocus}
+                    />
+                  </Suspense>
+                )}
+              </>
+            )}
+
+            {activePage === 'ai' &&
+              analysisSummary?.projectId !== activeProject.id &&
+              !isScanningActiveProject && (
+                <section className="mx-auto mt-8 w-full max-w-lg rounded-lg border border-border bg-card p-6">
+                  <h2 className="text-base font-semibold">Scan required for AI analysis</h2>
+                  <p className="mt-1.5 max-w-xl text-sm leading-6 text-muted-foreground">
+                    Run a local scan first so ASTRYX can answer questions using your project&apos;s
+                    dependency graph and source evidence.
+                  </p>
+                  <button
+                    className="mt-4 rounded-md bg-foreground px-3.5 py-2 text-xs font-medium text-background transition-opacity hover:opacity-90 disabled:opacity-50"
+                    type="button"
+                    onClick={() => void handleAnalyzeProject()}
+                    disabled={Boolean(analysisProjectId) || busy}
+                  >
+                    Scan project
+                  </button>
+                </section>
+              )}
+          </div>
+        )}
       </section>
+
+      <OverviewModal
+        open={Boolean(overviewProjectId)}
+        project={
+          overviewProjectId
+            ? (projects.find((p) => p.id === overviewProjectId) ??
+              (activeProject?.id === overviewProjectId ? activeProject : null))
+            : null
+        }
+        summary={analysisSummary}
+        history={activeProject?.id === overviewProjectId ? analysisHistory : []}
+        historyLoading={
+          historyLoading || (Boolean(overviewProjectId) && activeProject?.id !== overviewProjectId)
+        }
+        isScanning={Boolean(overviewProjectId && analysisProjectId === overviewProjectId)}
+        busy={busy || Boolean(analysisProjectId)}
+        onClose={() => setOverviewProjectId(null)}
+        onOpenMap={() => {
+          setOverviewProjectId(null);
+          setActivePage('map');
+        }}
+        onOpenAI={() => {
+          setOverviewProjectId(null);
+          setActivePage('ai');
+        }}
+        onRunScan={() => void handleAnalyzeProject(overviewProjectId ?? undefined)}
+        onOpenAnalysis={(id) => void handleOpenAnalysis(id)}
+      />
+
+      <OverviewModal
+        open={Boolean(overviewProjectId)}
+        project={
+          overviewProjectId
+            ? (projects.find((p) => p.id === overviewProjectId) ??
+              (activeProject?.id === overviewProjectId ? activeProject : null))
+            : null
+        }
+        summary={analysisSummary}
+        history={activeProject?.id === overviewProjectId ? analysisHistory : []}
+        historyLoading={
+          historyLoading || (Boolean(overviewProjectId) && activeProject?.id !== overviewProjectId)
+        }
+        isScanning={Boolean(overviewProjectId && analysisProjectId === overviewProjectId)}
+        busy={busy || Boolean(analysisProjectId)}
+        onClose={() => setOverviewProjectId(null)}
+        onOpenMap={() => {
+          setOverviewProjectId(null);
+          setActivePage('map');
+        }}
+        onOpenAI={() => {
+          setOverviewProjectId(null);
+          setActivePage('ai');
+        }}
+        onRunScan={() => void handleAnalyzeProject(overviewProjectId ?? undefined)}
+        onOpenAnalysis={(id) => void handleOpenAnalysis(id)}
+      />
     </main>
   );
-}
-
-function readErrorMessage(error: unknown): string {
-  if (typeof error === 'object' && error !== null && 'message' in error) {
-    const message = (error as { message?: unknown }).message;
-    if (typeof message === 'string') return message;
-  }
-  return 'The requested operation could not be completed.';
-}
-
-function Metric({ label, value }: { label: string; value: number }) {
-  return (
-    <div className="bg-card px-3 py-3">
-      <dt className="text-xs text-muted-foreground">{label}</dt>
-      <dd className="mt-1 text-lg font-semibold tabular-nums">{value.toLocaleString()}</dd>
-    </div>
-  );
-}
-
-function InfoCard({ title, value, detail }: { title: string; value: string; detail: string }) {
-  return (
-    <article className="rounded-md border border-border p-4">
-      <h4 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{title}</h4>
-      <p className="mt-2 text-sm font-medium">{value}</p>
-      <p className="mt-2 text-xs leading-5 text-muted-foreground">{detail}</p>
-    </article>
-  );
-}
-
-function OnboardingStep({
-  number,
-  title,
-  detail,
-}: {
-  number: string;
-  title: string;
-  detail: string;
-}) {
-  return (
-    <li className="rounded-md border border-border px-3 py-3">
-      <span className="inline-grid h-6 w-6 place-items-center rounded-full border border-border text-xs font-medium tabular-nums">
-        {number}
-      </span>
-      <h3 className="mt-2 text-sm font-medium">{title}</h3>
-      <p className="mt-1 text-xs leading-5 text-muted-foreground">{detail}</p>
-    </li>
-  );
-}
-
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-function formatDate(value: string): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat(undefined, {
-    dateStyle: 'medium',
-    timeStyle: 'short',
-  }).format(date);
 }
