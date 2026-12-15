@@ -525,9 +525,11 @@ export function AIWorkspace({
       >
         <div className="flex min-w-0 items-center gap-2">
           <img className="h-4 w-4 shrink-0 object-contain" src={brandLogo} alt="" />
-          <span className="truncate text-xs font-medium text-foreground">
-            {projectName ? projectName : 'Architecture AI'}
-          </span>
+          {!compact && (
+            <span className="truncate text-xs font-medium text-foreground">
+              {projectName ? projectName : 'Architecture AI'}
+            </span>
+          )}
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
           {messages.length > 0 && (

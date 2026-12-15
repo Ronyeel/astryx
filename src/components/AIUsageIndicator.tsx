@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   computeAiUsage,
   formatResetCountdown,
@@ -104,7 +105,9 @@ export function AIUsageIndicator({ userId }: AIUsageIndicatorProps) {
   const [open, setOpen] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const [, setVersion] = useState(0);
-  const containerRef = useRef<HTMLDivElement | null>(null);
+  const [popoverPos, setPopoverPos] = useState<{ top: number; left: number } | null>(null);
+  const buttonRef = useRef<HTMLButtonElement | null>(null);
+  const popoverRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => subscribeAiUsage(() => setVersion((v) => v + 1)), []);
 
@@ -116,10 +119,36 @@ export function AIUsageIndicator({ userId }: AIUsageIndicatorProps) {
     return () => window.clearInterval(interval);
   }, [open]);
 
+  // Anchor the portaled popover within viewport bounds so parent overflow-hidden never clips it.
+  useLayoutEffect(() => {
+    if (!open) {
+      setPopoverPos(null);
+      return;
+    }
+    const updatePosition = () => {
+      const trigger = buttonRef.current;
+      if (!trigger) return;
+      const rect = trigger.getBoundingClientRect();
+      const popoverWidth = Math.min(256, window.innerWidth - 16);
+      const preferredLeft = rect.right - popoverWidth;
+      const left = Math.max(8, Math.min(preferredLeft, window.innerWidth - popoverWidth - 8));
+      const top = Math.min(rect.bottom + 6, window.innerHeight - 16);
+      setPopoverPos({ top, left });
+    };
+    updatePosition();
+    window.addEventListener('resize', updatePosition);
+    window.addEventListener('scroll', updatePosition, true);
+    return () => {
+      window.removeEventListener('resize', updatePosition);
+      window.removeEventListener('scroll', updatePosition, true);
+    };
+  }, [open]);
+
   useEffect(() => {
     if (!open) return;
     function onPointerDown(event: MouseEvent) {
-      if (!containerRef.current?.contains(event.target as Node)) {
+      const target = event.target as Node;
+      if (!buttonRef.current?.contains(target) && !popoverRef.current?.contains(target)) {
         setOpen(false);
       }
     }
@@ -137,8 +166,9 @@ export function AIUsageIndicator({ userId }: AIUsageIndicatorProps) {
   const usage = computeAiUsage(userId, now);
 
   return (
-    <div ref={containerRef} className="relative shrink-0">
+    <div className="relative shrink-0">
       <button
+        ref={buttonRef}
         type="button"
         onClick={() => setOpen((prev) => !prev)}
         aria-expanded={open}
@@ -151,33 +181,38 @@ export function AIUsageIndicator({ userId }: AIUsageIndicatorProps) {
         <span className="tabular-nums">{usage.tightestPercentLeft}%</span>
       </button>
 
-      {open && (
-        <div
-          role="dialog"
-          aria-label="AI Usage"
-          className="absolute right-0 top-full z-50 mt-1.5 w-64 max-w-[calc(100vw-2rem)] rounded-lg border border-border-strong bg-card p-3 shadow-2xl"
-        >
-          <p className="text-[11px] font-medium text-muted-foreground">Usage</p>
+      {open &&
+        popoverPos &&
+        createPortal(
+          <div
+            ref={popoverRef}
+            role="dialog"
+            aria-label="AI Usage"
+            style={{ top: popoverPos.top, left: popoverPos.left }}
+            className="fixed z-50 w-64 max-w-[calc(100vw-1rem)] rounded-lg border border-border-strong bg-card p-3 shadow-2xl"
+          >
+            <p className="text-[11px] font-medium text-muted-foreground">Usage</p>
 
-          <div className="mt-2">
-            <p className="text-xs font-semibold text-foreground">Gemini Models</p>
-            <div className="mt-1 divide-y divide-border/50">
-              <UsageWindowRow label="Weekly limit" windowUsage={usage.weekly} now={now} />
-              <UsageWindowRow label="5h limit" windowUsage={usage.window5h} now={now} />
+            <div className="mt-2">
+              <p className="text-xs font-semibold text-foreground">Gemini Models</p>
+              <div className="mt-1 divide-y divide-border/50">
+                <UsageWindowRow label="Weekly limit" windowUsage={usage.weekly} now={now} />
+                <UsageWindowRow label="5h limit" windowUsage={usage.window5h} now={now} />
+              </div>
             </div>
-          </div>
 
-          <div className="mt-2.5 flex items-center justify-between border-t border-border pt-2.5 text-[11px]">
-            <div>
-              <p className="font-medium text-foreground">ASTRYX Free Pool</p>
-              <p className="text-[10px] tabular-nums text-muted-foreground">
-                {usage.window5h.remaining}/{usage.window5h.limit} (5h) and {usage.weekly.remaining}/
-                {usage.weekly.limit} (weekly)
-              </p>
+            <div className="mt-2.5 flex items-center justify-between border-t border-border pt-2.5 text-[11px]">
+              <div>
+                <p className="font-medium text-foreground">ASTRYX Free Pool</p>
+                <p className="text-[10px] tabular-nums text-muted-foreground">
+                  {usage.window5h.remaining}/{usage.window5h.limit} (5h) and{' '}
+                  {usage.weekly.remaining}/{usage.weekly.limit} (weekly)
+                </p>
+              </div>
             </div>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }
