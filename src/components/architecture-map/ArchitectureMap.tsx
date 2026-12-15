@@ -1728,9 +1728,15 @@ export default function ArchitectureMap({
               <ChevronIcon direction="right" className="h-3.5 w-3.5" />
             </button>
           </div>
-          <div className="min-h-0 flex-1 overflow-auto">
+          <div
+            className={`min-h-0 min-w-0 flex-1 ${workspacePane === 'ai' ? 'overflow-hidden' : 'overflow-auto'}`}
+          >
             {workspacePane === 'ai' ? (
-              <div role="tabpanel" aria-label="AI assistant" className="h-full">
+              <div
+                role="tabpanel"
+                aria-label="AI assistant"
+                className="h-full min-w-0 overflow-hidden"
+              >
                 <Suspense
                   fallback={
                     <p className="p-4 text-xs text-muted-foreground" role="status">
