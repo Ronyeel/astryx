@@ -61,4 +61,4 @@ export type ExplorerGroup = {
 export type LanguageFilter = SourceLanguage;
 export type ExplorerTab = 'explorer' | 'filters';
 export type WorkspacePane = 'files' | 'map' | 'details' | 'ai';
-export type MapLens = 'default' | 'hotspots' | 'impact';
+export type MapLens = 'default' | 'hotspots' | 'impact' | 'cleanup';

@@ -9,6 +9,7 @@ mod analysis_control;
 mod analysis_store;
 mod commands;
 mod database;
+mod dead_code;
 mod errors;
 mod gemini;
 mod github;
@@ -122,6 +123,7 @@ pub fn run() {
             analysis_commands::search_analysis_files,
             analysis_commands::list_analysis_files,
             analysis_commands::get_analysis_source,
+            dead_code::get_dead_code_report,
             gemini::explain_codebase,
             github::github_list_repos,
             github::import_github_repo,

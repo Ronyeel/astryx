@@ -14,16 +14,19 @@ import { useAiActivity } from '@/lib/ai-activity';
 import {
   getAnalysisSource,
   getAnalysisGraph,
+  getDeadCodeReport,
   listAnalysisFiles,
   searchAnalysisFiles,
   type AnalysisGraph,
   type AnalysisGraphNode,
   type AnalysisSource,
+  type DeadCodeReport,
   type ScannedFile,
 } from '@/lib/analysis';
 import { formatBytes } from '@/lib/format';
 import type { MapFocusContext } from '@/lib/gemini';
 import { CodeInspector, MapCount, RelationshipList } from './CodeInspector';
+import { DeadCodePanel } from './DeadCodePanel';
 import {
   buildContainmentEdges,
   computeBlastRadius,
@@ -122,6 +125,8 @@ export default function ArchitectureMap({
     mode: 'architecture' | 'file' | 'suggestions';
   } | null>(null);
   const aiActivity = useAiActivity(projectId);
+  const [deadCodeReport, setDeadCodeReport] = useState<DeadCodeReport | null>(null);
+  const [deadCodeLoading, setDeadCodeLoading] = useState(false);
   const { explorerWidth, inspectorWidth, detailsWidth, resizeSeparator } = usePaneResize();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -196,6 +201,22 @@ export default function ArchitectureMap({
   useEffect(() => {
     sourceCacheRef.current.clear();
     setOpenTabs([]);
+    setDeadCodeReport(null);
+    let active = true;
+    setDeadCodeLoading(true);
+    void getDeadCodeReport(projectId, analysisId)
+      .then((report) => {
+        if (active) setDeadCodeReport(report);
+      })
+      .catch(() => {
+        if (active) setDeadCodeReport(null);
+      })
+      .finally(() => {
+        if (active) setDeadCodeLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, [analysisId, projectId]);
 
   const cacheSource = useCallback(
@@ -562,9 +583,23 @@ export default function ArchitectureMap({
     );
     return scored.slice(0, 8).map((item) => item.file);
   }, [activeGraph, query]);
+  const cleanupLookup = useMemo(() => {
+    const orphans = new Set<string>();
+    const unusedExportFiles = new Set<string>();
+    if (deadCodeReport) {
+      for (const file of deadCodeReport.orphanFiles) {
+        orphans.add(file.relativePath);
+      }
+      for (const sym of deadCodeReport.unusedExports) {
+        unusedExportFiles.add(sym.relativePath);
+      }
+    }
+    return { orphans, unusedExportFiles };
+  }, [deadCodeReport]);
   const nodes = useMemo<MapNode[]>(() => {
     const focusedFolderPaths = focusedFolders ?? new Set<string>();
     const impactActive = mapLens === 'impact' && blastRadius !== null && blastTargetPath !== null;
+    const cleanupActive = mapLens === 'cleanup' && deadCodeReport !== null;
     return layoutResult.nodes
       .filter((node) => (node.data.kind === 'file' ? showFiles : true))
       .map((node) => {
@@ -594,19 +629,26 @@ export default function ArchitectureMap({
             upstreamHop !== undefined ||
             downstreamHop !== undefined);
 
+        const isOrphanFile = Boolean(filePath && cleanupLookup.orphans.has(filePath));
+        const hasUnusedExports = Boolean(filePath && cleanupLookup.unusedExportFiles.has(filePath));
+        const inCleanupSet = cleanupActive && (isOrphanFile || hasUnusedExports);
+
         const dimmed = highlightedRelation
           ? !isHighlightedEndpoint
           : impactActive
             ? !inImpactSet
-            : overviewHighlightPath
-              ? !isOverviewRelated
-              : focusedPath || selectedFolder
-                ? !isFocused
-                : false;
+            : cleanupActive
+              ? !inCleanupSet && !isSelected
+              : overviewHighlightPath
+                ? !isOverviewRelated
+                : focusedPath || selectedFolder
+                  ? !isFocused
+                  : false;
         const highlighted = Boolean(
           isSelected ||
           isHighlightedEndpoint ||
           (impactActive && inImpactSet) ||
+          (cleanupActive && inCleanupSet) ||
           (overviewHighlightPath && isOverviewRelated),
         );
 
@@ -619,6 +661,12 @@ export default function ArchitectureMap({
               color = upstreamHop === 1 ? '#f87171' : upstreamHop === 2 ? '#fb923c' : '#f59e0b';
             } else if (downstreamHop !== undefined) {
               color = downstreamHop === 1 ? '#38bdf8' : '#60a5fa';
+            }
+          } else if (cleanupActive) {
+            if (isOrphanFile) {
+              color = node.data.file.outDegree === 0 ? '#f87171' : '#f59e0b';
+            } else if (hasUnusedExports) {
+              color = '#fbbf24';
             }
           } else if (mapLens === 'hotspots') {
             color = hotspotColor(node.data.file.inDegree + node.data.file.outDegree, maxFileDegree);
@@ -641,6 +689,8 @@ export default function ArchitectureMap({
   }, [
     blastRadius,
     blastTargetPath,
+    cleanupLookup,
+    deadCodeReport,
     focusedFolders,
     focusedPath,
     focusedPaths,
@@ -1736,6 +1786,7 @@ export default function ArchitectureMap({
                     ['default', 'Default'],
                     ['hotspots', 'Hotspots'],
                     ['impact', 'Impact'],
+                    ['cleanup', 'Cleanup'],
                   ] as const
                 ).map(([lensId, lensLabel]) => {
                   const disabled = lensId === 'impact' && !blastTargetPath;
@@ -2114,6 +2165,28 @@ export default function ArchitectureMap({
                     }}
                   />
                 )}
+                <DeadCodePanel
+                  report={deadCodeReport}
+                  loading={deadCodeLoading}
+                  selectedPath={selected?.relativePath ?? null}
+                  cleanupLensActive={mapLens === 'cleanup'}
+                  onToggleCleanupLens={() =>
+                    setMapLens((current) => (current === 'cleanup' ? 'default' : 'cleanup'))
+                  }
+                  onSelectLocation={(path, line) => {
+                    if (selected?.relativePath !== path) {
+                      chooseFile(path);
+                    }
+                    setInspectorCollapsed(false);
+                    if (line) {
+                      setCitationTarget({ path, line });
+                    }
+                  }}
+                  onReviewWithAI={(prompt) => {
+                    setAiDraft({ id: Date.now(), text: prompt, mode: 'suggestions' });
+                    setWorkspacePane('ai');
+                  }}
+                />
               </div>
             )}
           </div>

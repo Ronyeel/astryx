@@ -205,6 +205,32 @@ export function listAnalysisFiles(
   });
 }
 
+export interface OrphanFileItem {
+  relativePath: string;
+  language: SourceLanguage;
+  sizeBytes: number;
+  outDegree: number;
+}
+
+export interface UnusedExportItem {
+  relativePath: string;
+  language: SourceLanguage;
+  name: string;
+  kind: 'function' | 'class' | 'method';
+  line: number;
+  internalOnly: boolean;
+}
+
+export interface DeadCodeReport {
+  totalFilesScanned: number;
+  totalExportsChecked: number;
+  orphanFiles: OrphanFileItem[];
+  totalOrphanCount: number;
+  totalOrphanBytes: number;
+  unusedExports: UnusedExportItem[];
+  totalUnusedExportCount: number;
+}
+
 export function getAnalysisSource(
   projectId: string,
   analysisId: string,
@@ -219,4 +245,8 @@ export function getAnalysisSource(
     startLine,
     lineLimit,
   });
+}
+
+export function getDeadCodeReport(projectId: string, analysisId: string): Promise<DeadCodeReport> {
+  return invoke<DeadCodeReport>('get_dead_code_report', { projectId, analysisId });
 }
