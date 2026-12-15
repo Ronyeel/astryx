@@ -10,6 +10,7 @@ Explore architecture as an interactive constellation map, measure multi-hop refa
 
 [![CI](https://github.com/Ronyeel/astryx/actions/workflows/ci.yml/badge.svg)](https://github.com/Ronyeel/astryx/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/Ronyeel/astryx?display_name=tag&color=38bdf8)](https://github.com/Ronyeel/astryx/releases)
+[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](./LICENSE)
 [![Tauri 2](https://img.shields.io/badge/Tauri-2.x-24c8db?logo=tauri&logoColor=white)](https://v2.tauri.app/)
 [![Rust](https://img.shields.io/badge/Rust-1.77%2B-dea584?logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3178c6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
@@ -249,3 +250,9 @@ Bundles are written to `src-tauri/target/release/bundle/`.
 ## Contributing
 
 Contributions are welcome. Please read [CONTRIBUTING.md](./CONTRIBUTING.md) for coding standards, verification steps, and pull request guidelines.
+
+## License & Brand
+
+ASTRYX is licensed under the **GNU General Public License v3.0 (`GPL-3.0-only`)** — see [LICENSE](./LICENSE) for details. Any distributed derivative works must remain open source under GPL-3.0 and preserve original copyright attribution.
+
+The **ASTRYX** name, logo, and icon assets are protected brand assets; see [NOTICE](./NOTICE) for trademark terms. For security disclosures, see [SECURITY.md](./SECURITY.md).

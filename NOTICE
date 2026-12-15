@@ -1,0 +1,23 @@
+ASTRYX
+Copyright (c) 2026 Ronyeel (https://github.com/Ronyeel/astryx)
+
+This software is licensed under the GNU General Public License v3.0 (GPL-3.0-only).
+See the LICENSE file in the repository root for full license terms.
+
+--------------------------------------------------------------------------------
+TRADEMARK & BRAND NOTICE
+--------------------------------------------------------------------------------
+
+The GPL-3.0 license grants rights to the source code only. It does NOT grant
+permission to use the trade names, trademarks, service marks, or product names
+of the copyright holder.
+
+The name "ASTRYX", the ASTRYX constellation logo (src/assets/brand/astryx-logo.webp),
+and associated desktop icons (src-tauri/icons/) are the exclusive brand assets
+of Ronyeel.
+
+If you fork, modify, or redistribute this software:
+1. You must retain this NOTICE file and all original copyright notices.
+2. You must publish your modified source code under the same GPL-3.0 license.
+3. You must choose a distinct application name, bundle identifier, and logo so
+   your distribution is not confused with the official ASTRYX release.
