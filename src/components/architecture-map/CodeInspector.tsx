@@ -8,7 +8,8 @@ import type {
 import { formatBytes } from '@/lib/format';
 import { dependencyRelationId } from './graph-model';
 import { ChevronIcon } from './Icons';
-import { LANGUAGE_META, languageColor } from './palette';
+import { LanguageIcon } from './LanguageIcon';
+import { LANGUAGE_META } from './palette';
 import { tokenClassName } from './syntax-highlight';
 
 const CodeLineRow = memo(function CodeLineRow({
@@ -98,10 +99,10 @@ export function CodeInspector({
               className="pointer-events-none absolute inset-x-0 top-0 h-[2px] bg-accent"
               aria-hidden="true"
             />
-            <span
-              className="h-2 w-2 shrink-0 rounded-full"
-              style={{ backgroundColor: languageColor(selected.language) }}
-              aria-hidden="true"
+            <LanguageIcon
+              language={selected.language}
+              fileName={fileName}
+              className="h-3.5 w-3.5 shrink-0"
             />
             <span className="truncate font-medium" title={selected.relativePath}>
               {fileName}

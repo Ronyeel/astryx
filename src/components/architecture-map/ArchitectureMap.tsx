@@ -34,7 +34,8 @@ import {
 } from './graph-model';
 import { GraphCanvas, type GraphCanvasHandle, type GraphViewport } from './GraphCanvas';
 import { ChevronIcon, FolderIcon, SearchIcon } from './Icons';
-import { ALL_LANGUAGES, LANGUAGE_META, languageColor, mapPalette } from './palette';
+import { LanguageIcon } from './LanguageIcon';
+import { ALL_LANGUAGES, LANGUAGE_META, mapPalette } from './palette';
 import type {
   ExplorerTab,
   LanguageFilter,
@@ -1005,8 +1006,15 @@ export default function ArchitectureMap({
                       }}
                       className="flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left text-xs hover:bg-card-subtle"
                     >
-                      <span className="min-w-0 truncate font-mono text-foreground">
-                        {file.relativePath}
+                      <span className="flex min-w-0 items-center gap-2">
+                        <LanguageIcon
+                          language={file.language}
+                          fileName={file.relativePath}
+                          className="h-3.5 w-3.5 shrink-0"
+                        />
+                        <span className="min-w-0 truncate font-mono text-foreground">
+                          {file.relativePath}
+                        </span>
                       </span>
                       <span className="shrink-0 tabular-nums text-[11px] text-muted-foreground">
                         {file.inDegree} in, {file.outDegree} out
@@ -1199,10 +1207,7 @@ export default function ArchitectureMap({
                         className="flex cursor-pointer items-center justify-between rounded px-2 py-1.5 text-muted-foreground hover:bg-background hover:text-foreground"
                       >
                         <span className="flex items-center gap-2">
-                          <span
-                            className="h-2 w-2 rounded-full"
-                            style={{ backgroundColor: languageColor(language) }}
-                          />
+                          <LanguageIcon language={language} className="h-3.5 w-3.5 shrink-0" />
                           <span>{LANGUAGE_META[language].label}</span>
                           <span className="tabular-nums text-[11px] text-muted-foreground/75">
                             {(languageCounts.get(language) ?? 0).toLocaleString()}
@@ -1443,10 +1448,10 @@ export default function ArchitectureMap({
                                     }`}
                                     title={file.relativePath}
                                   >
-                                    <span
-                                      className="h-1.5 w-1.5 shrink-0 rounded-full"
-                                      style={{ backgroundColor: languageColor(file.language) }}
-                                      aria-hidden="true"
+                                    <LanguageIcon
+                                      language={file.language}
+                                      fileName={file.relativePath}
+                                      className="h-3.5 w-3.5 shrink-0"
                                     />
                                     <span className="min-w-0 flex-1 truncate font-mono text-[11.5px]">
                                       {file.relativePath.split('/').at(-1)}
@@ -1805,9 +1810,10 @@ export default function ArchitectureMap({
                           : 'Project root'}
                       </p>
                       <p className="mt-2 inline-flex items-center gap-2 text-xs text-muted-foreground">
-                        <span
-                          className="h-2 w-2 rounded-full"
-                          style={{ backgroundColor: languageColor(selected.language) }}
+                        <LanguageIcon
+                          language={selected.language}
+                          fileName={selected.relativePath}
+                          className="h-3.5 w-3.5 shrink-0"
                         />
                         <span>{LANGUAGE_META[selected.language]?.label ?? selected.language}</span>
                         <span className="tabular-nums">{formatBytes(selected.sizeBytes)}</span>
