@@ -32,7 +32,7 @@ const CodeLineRow = memo(function CodeLineRow({
         isCitation
           ? 'border-amber-400 bg-amber-950/45'
           : isAiScanned
-            ? 'border-accent bg-accent/[0.08]'
+            ? 'border-border-strong bg-white/[0.04]'
             : isImport
               ? 'border-accent/80 bg-accent/[0.06] hover:bg-accent/[0.1]'
               : 'border-transparent hover:bg-white/[0.025]'
@@ -40,7 +40,7 @@ const CodeLineRow = memo(function CodeLineRow({
     >
       <span
         className={`select-none border-r border-border/50 pr-2.5 text-right text-[11px] tabular-nums ${
-          isAiScanned ? 'text-accent' : 'text-muted-foreground/65'
+          isAiScanned ? 'text-foreground/85' : 'text-muted-foreground/65'
         }`}
       >
         {line.lineNumber}
@@ -66,7 +66,6 @@ export function CodeInspector({
   sourceLoadingMore,
   sourceError,
   outgoingEdges,
-  aiReading = false,
   aiReadingPaths,
   aiScanRange = null,
   onSelectTab,
@@ -83,7 +82,6 @@ export function CodeInspector({
   sourceLoadingMore: boolean;
   sourceError: string | null;
   outgoingEdges: AnalysisGraph['edges'];
-  aiReading?: boolean;
   aiReadingPaths?: ReadonlySet<string> | null;
   aiScanRange?: AiScanRange | null;
   onSelectTab?: (tab: AnalysisGraphNode) => void;
@@ -171,9 +169,7 @@ export function CodeInspector({
               const parentDir = duplicateNames.has(tabFileName)
                 ? tab.relativePath.split('/').slice(-2, -1)[0]
                 : undefined;
-              const isTabAiReading = Boolean(
-                (isTabActive && aiReading) || aiReadingPaths?.has(tab.relativePath),
-              );
+              const isTabAiReading = Boolean(aiReadingPaths?.has(tab.relativePath));
 
               return (
                 <div
@@ -194,9 +190,7 @@ export function CodeInspector({
                 >
                   {isTabActive && (
                     <span
-                      className={`pointer-events-none absolute inset-x-0 top-0 h-[2px] bg-accent ${
-                        isTabAiReading ? 'ai-scan-track' : ''
-                      }`}
+                      className="pointer-events-none absolute inset-x-0 top-0 h-[2px] bg-accent"
                       aria-hidden="true"
                     />
                   )}
@@ -224,10 +218,7 @@ export function CodeInspector({
                       </span>
                     )}
                     {isTabAiReading && (
-                      <span
-                        className="ai-sonar-dot ml-0.5 h-1.5 w-1.5 shrink-0 rounded-full bg-accent"
-                        aria-label="AI reading file"
-                      />
+                      <span className="ai-spinner ml-0.5 shrink-0" aria-label="Reading file" />
                     )}
                   </button>
                   {onCloseTab && (
@@ -258,15 +249,6 @@ export function CodeInspector({
           </div>
         )}
         <div className="flex shrink-0 items-center gap-1 border-l border-border/60 px-1.5">
-          {aiReading && (
-            <span className="inline-flex items-center gap-1.5 rounded bg-accent/15 px-1.5 py-0.5 text-[10px] font-medium text-accent">
-              <span
-                className="ai-sonar-dot h-1.5 w-1.5 rounded-full bg-accent"
-                aria-hidden="true"
-              />
-              <span className="hidden sm:inline">AI reading</span>
-            </span>
-          )}
           {onCloseAllTabs && tabs.length > 1 && (
             <button
               className="rounded px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground hover:bg-card hover:text-foreground"
@@ -321,13 +303,10 @@ export function CodeInspector({
             </nav>
             <div className="flex shrink-0 items-center gap-2">
               {aiScanRange && effectiveScanEnd !== null && (
-                <span className="inline-flex items-center gap-1.5 rounded bg-accent/15 px-1.5 py-0.5 font-mono text-[10px] font-medium text-accent">
-                  <span
-                    className="ai-sonar-dot h-1.5 w-1.5 rounded-full bg-accent"
-                    aria-hidden="true"
-                  />
+                <span className="inline-flex items-center gap-1.5 font-mono text-[10px] text-muted-foreground">
+                  <span className="ai-spinner" aria-hidden="true" />
                   <span>
-                    Scanning L{aiScanRange.startLine}–{effectiveScanEnd}
+                    L{aiScanRange.startLine}–{effectiveScanEnd}
                   </span>
                 </span>
               )}
@@ -362,11 +341,7 @@ export function CodeInspector({
             </p>
           ) : source ? (
             <>
-              <div
-                className={`min-h-0 flex-1 overflow-auto overscroll-contain bg-background ${
-                  aiScanRange ? 'ai-code-scanner' : ''
-                }`}
-              >
+              <div className="min-h-0 flex-1 overflow-auto overscroll-contain bg-background">
                 <ol className="min-w-max py-2 font-mono text-[12.5px] leading-[1.55]">
                   {source.lines.map((line) => {
                     const isImport = line.isImportOrExport && importLines.has(line.lineNumber);

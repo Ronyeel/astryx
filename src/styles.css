@@ -147,118 +147,42 @@
     }
   }
 
-  /* Lightweight GPU-composited AI reading/takeover animations */
-  .ai-scan-track {
-    position: relative;
-    overflow: hidden;
-  }
-
-  .ai-scan-track::after {
-    content: '';
-    position: absolute;
-    inset: 0;
-    width: 45%;
-    background: linear-gradient(90deg, transparent, rgb(94 168 255 / 78%), transparent);
-    animation: ai-scan-sweep 1.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
-    will-change: transform;
-  }
-
-  .ai-sonar-dot {
-    position: relative;
-  }
-
-  .ai-sonar-dot::after {
-    content: '';
-    position: absolute;
-    inset: -3px;
+  /* Restrained, IDE-native progress and focus indicators */
+  .ai-spinner {
+    width: 11px;
+    height: 11px;
     border-radius: 9999px;
-    border: 1.5px solid var(--accent);
-    animation: ai-sonar 1.5s cubic-bezier(0.2, 0.7, 0.2, 1) infinite;
-    will-change: transform, opacity;
-  }
-
-  .ai-takeover-glow {
-    box-shadow:
-      inset 0 0 0 1px rgb(94 168 255 / 38%),
-      inset 0 0 28px rgb(94 168 255 / 8%);
-  }
-
-  .ai-reading-row {
-    background: linear-gradient(
-      90deg,
-      rgb(94 168 255 / 14%),
-      rgb(94 168 255 / 4%) 75%,
-      transparent
-    );
-  }
-
-  /* GitNexus-style vertical scan beam inside the Code Inspector */
-  .ai-code-scanner {
-    position: relative;
-  }
-
-  .ai-code-scanner::after {
-    content: '';
-    position: absolute;
-    left: 0;
-    right: 0;
-    top: 0;
-    height: 44px;
-    pointer-events: none;
-    background: linear-gradient(
-      180deg,
-      transparent,
-      rgb(94 168 255 / 14%) 55%,
-      rgb(94 168 255 / 26%) 95%,
-      transparent
-    );
-    border-bottom: 1px solid rgb(94 168 255 / 55%);
-    animation: ai-code-vertical-scan 2.2s ease-in-out infinite;
+    border: 1.5px solid var(--border-strong);
+    border-top-color: var(--foreground);
+    animation: ai-spin 0.8s linear infinite;
     will-change: transform;
   }
+
+  .ai-pulse-dot {
+    animation: ai-breathe 1.6s ease-in-out infinite;
+    will-change: opacity;
+  }
 }
 
-@keyframes ai-code-vertical-scan {
-  0% {
-    transform: translateY(-20%);
-    opacity: 0;
+@keyframes ai-spin {
+  to {
+    transform: rotate(360deg);
   }
-  12% {
+}
+
+@keyframes ai-breathe {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
     opacity: 1;
-  }
-  88% {
-    opacity: 1;
-  }
-  100% {
-    transform: translateY(420%);
-    opacity: 0;
-  }
-}
-
-@keyframes ai-scan-sweep {
-  0% {
-    transform: translateX(-110%);
-  }
-  100% {
-    transform: translateX(260%);
-  }
-}
-
-@keyframes ai-sonar {
-  0% {
-    transform: scale(0.75);
-    opacity: 0.9;
-  }
-  100% {
-    transform: scale(2.1);
-    opacity: 0;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .ai-scan-track::after,
-  .ai-sonar-dot::after,
-  .ai-code-scanner::after {
+  .ai-spinner,
+  .ai-pulse-dot {
     animation: none;
   }
 }

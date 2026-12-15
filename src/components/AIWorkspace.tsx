@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
-import { useAiActivity, type AiActivityKind } from '@/lib/ai-activity';
+import { useAiActivity } from '@/lib/ai-activity';
 import type { ScannedFile } from '@/lib/analysis';
 import { searchAnalysisFiles } from '@/lib/analysis';
 import { readErrorMessage } from '@/lib/format';
@@ -857,36 +857,23 @@ export function AIWorkspace({
                   <div className="mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-full border border-border bg-card">
                     <img className="h-3.5 w-3.5 object-contain" src={brandLogo} alt="" />
                   </div>
-                  <div className="min-w-0 flex-1 rounded-lg border border-border bg-card px-3 py-2.5">
+                  <div className="min-w-0 flex-1 pt-0.5">
                     <div className="flex min-w-0 items-center gap-2">
-                      <span className="shrink-0 rounded bg-accent/15 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-accent">
-                        {activityBadge(aiActivity.current?.kind ?? 'graph')}
-                      </span>
-                      <span className="min-w-0 truncate text-xs font-medium text-foreground">
+                      <span className="ai-spinner shrink-0" aria-hidden="true" />
+                      <span className="min-w-0 truncate text-xs text-foreground">
                         {aiActivity.current?.label ?? 'Inspecting codebase context…'}
                       </span>
                     </div>
-                    {aiActivity.steps.length > 0 && (
-                      <ul className="mt-2 space-y-1 border-t border-border/60 pt-2">
-                        {aiActivity.steps.map((step, idx) => {
-                          const isCurrent = idx === aiActivity.steps.length - 1;
-                          return (
-                            <li
-                              key={step.id}
-                              className={`flex min-w-0 items-center gap-2 text-[11px] ${
-                                isCurrent ? 'text-foreground' : 'text-muted-foreground/75'
-                              }`}
-                            >
-                              <span
-                                className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                                  isCurrent ? 'ai-sonar-dot bg-accent' : 'bg-emerald-400/75'
-                                }`}
-                                aria-hidden="true"
-                              />
-                              <span className="min-w-0 truncate font-mono">{step.label}</span>
-                            </li>
-                          );
-                        })}
+                    {aiActivity.steps.length > 1 && (
+                      <ul className="mt-2 space-y-1 border-l border-border pl-2.5">
+                        {aiActivity.steps.slice(0, -1).map((step) => (
+                          <li
+                            key={step.id}
+                            className="truncate font-mono text-[11px] text-muted-foreground/75"
+                          >
+                            {step.label}
+                          </li>
+                        ))}
                       </ul>
                     )}
                   </div>
@@ -1128,21 +1115,6 @@ function renderInlineFormatting(text: string) {
     }
     return <Fragment key={index}>{part}</Fragment>;
   });
-}
-
-function activityBadge(kind: AiActivityKind): string {
-  switch (kind) {
-    case 'read':
-      return 'Reading';
-    case 'inspect':
-      return 'Inspecting';
-    case 'search':
-      return 'Searching';
-    case 'think':
-      return 'Thinking';
-    default:
-      return 'Scanning';
-  }
 }
 
 function readError(error: unknown): string {

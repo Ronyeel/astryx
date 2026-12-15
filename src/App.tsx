@@ -433,7 +433,7 @@ export default function App() {
                 <span>{page.label}</span>
                 {page.id === 'ai' && aiActivity.active && (
                   <span
-                    className="ai-sonar-dot h-1.5 w-1.5 rounded-full bg-accent"
+                    className="ai-pulse-dot h-1.5 w-1.5 rounded-full bg-foreground/70"
                     aria-label="AI active"
                   />
                 )}

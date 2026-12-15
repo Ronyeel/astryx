@@ -530,9 +530,6 @@ export default function ArchitectureMap({
     }
     return ids;
   }, [aiTargetSet]);
-  const aiReadingSelected = Boolean(
-    aiActivity.active && selected && aiTargetSet?.has(selected.relativePath),
-  );
   const aiActiveScanRange =
     aiActivity.active && selected && aiActivity.readingFile === selected.relativePath
       ? aiActivity.readingRange
@@ -1592,7 +1589,7 @@ export default function ArchitectureMap({
                             <summary
                               className={`flex h-6 cursor-pointer list-none items-center gap-1.5 rounded px-1.5 text-xs hover:bg-background hover:text-foreground ${
                                 groupAiReading
-                                  ? 'ai-reading-row text-accent'
+                                  ? 'bg-background/70 text-foreground'
                                   : 'text-muted-foreground'
                               }`}
                             >
@@ -1600,9 +1597,7 @@ export default function ArchitectureMap({
                                 direction="right"
                                 className="h-3 w-3 shrink-0 transition-transform group-open:rotate-90"
                               />
-                              <FolderIcon
-                                className={`h-3.5 w-3.5 shrink-0 ${groupAiReading ? 'text-accent' : 'text-muted-foreground/80'}`}
-                              />
+                              <FolderIcon className="h-3.5 w-3.5 shrink-0 text-muted-foreground/80" />
                               <span
                                 className={`min-w-0 flex-1 truncate font-medium ${groupAiReading ? 'text-foreground' : 'text-foreground/90'}`}
                               >
@@ -1610,8 +1605,8 @@ export default function ArchitectureMap({
                               </span>
                               {groupAiReading ? (
                                 <span
-                                  className="ai-sonar-dot h-1.5 w-1.5 shrink-0 rounded-full bg-accent"
-                                  aria-label="AI inspecting folder"
+                                  className="ai-pulse-dot h-1.5 w-1.5 shrink-0 rounded-full bg-muted-foreground"
+                                  aria-label="Inspecting folder"
                                 />
                               ) : (
                                 <span className="shrink-0 text-[10px] tabular-nums text-muted-foreground/75">
@@ -1634,10 +1629,10 @@ export default function ArchitectureMap({
                                         setWorkspacePane('details');
                                       }}
                                       className={`flex h-6 w-full items-center gap-2 rounded-r border-l-2 px-2 text-left text-xs transition-colors ${
-                                        isAiReading
-                                          ? 'ai-reading-row border-accent text-foreground'
-                                          : isActive
-                                            ? 'border-accent bg-accent/15 text-foreground'
+                                        isActive
+                                          ? 'border-accent bg-accent/15 text-foreground'
+                                          : isAiReading
+                                            ? 'border-border-strong bg-background/70 text-foreground'
                                             : 'border-transparent text-muted-foreground hover:bg-background hover:text-foreground'
                                       }`}
                                       title={file.relativePath}
@@ -1652,8 +1647,8 @@ export default function ArchitectureMap({
                                       </span>
                                       {isAiReading && (
                                         <span
-                                          className="ai-sonar-dot h-1.5 w-1.5 shrink-0 rounded-full bg-accent"
-                                          aria-label="AI reading file"
+                                          className="ai-spinner shrink-0"
+                                          aria-label="Reading file"
                                         />
                                       )}
                                     </button>
@@ -1696,7 +1691,6 @@ export default function ArchitectureMap({
               sourceLoadingMore={sourceLoadingMore}
               sourceError={sourceError}
               outgoingEdges={outgoingEdges}
-              aiReading={aiReadingSelected}
               aiReadingPaths={aiTargetSet}
               aiScanRange={aiActiveScanRange}
               onSelectTab={(tab) => {
@@ -1926,8 +1920,8 @@ export default function ArchitectureMap({
                 <span>AI</span>
                 {aiActivity.active && (
                   <span
-                    className="ai-sonar-dot h-1.5 w-1.5 rounded-full bg-accent"
-                    aria-label="AI reading codebase"
+                    className="ai-pulse-dot h-1.5 w-1.5 rounded-full bg-foreground/70"
+                    aria-label="Reading codebase"
                   />
                 )}
               </button>
@@ -2085,7 +2079,6 @@ export default function ArchitectureMap({
                             sourceLoadingMore={sourceLoadingMore}
                             sourceError={sourceError}
                             outgoingEdges={outgoingEdges}
-                            aiReading={aiReadingSelected}
                             aiReadingPaths={aiTargetSet}
                             aiScanRange={aiActiveScanRange}
                             onSelectTab={(tab) => {

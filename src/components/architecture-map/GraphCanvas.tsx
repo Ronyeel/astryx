@@ -699,26 +699,20 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
       drawNode(item.node, item.isHovered, item.isHoverNeighbor);
     }
 
-    // 4b. Active AI inspection radar rings (zero overhead when AI is idle)
+    // 4b. Calm node blink/pulse on files/folders currently being read (zero idle CPU)
     if (aiFocusIds && aiFocusIds.size > 0) {
-      const phase = prefersReducedMotion ? 0.35 : (performance.now() % 1500) / 1500;
-      const ringAlpha = prefersReducedMotion ? 0.5 : (1 - phase) * 0.72;
-      const pulseExpansion = 4 + phase * 18;
+      const wave = prefersReducedMotion
+        ? 0.55
+        : 0.25 + 0.55 * (0.5 - 0.5 * Math.cos((performance.now() / 1200) * Math.PI * 2));
       ctx.globalAlpha = 1;
       for (const targetId of aiFocusIds) {
         const targetNode = nodeMap.get(targetId);
         if (!targetNode) continue;
         const baseR = targetNode.radius;
-        // Soft aura halo
         ctx.beginPath();
-        ctx.arc(targetNode.x, targetNode.y, baseR + 5 * invZoom, 0, Math.PI * 2);
-        ctx.fillStyle = 'rgba(94, 168, 255, 0.18)';
-        ctx.fill();
-        // Expanding radar wave
-        ctx.beginPath();
-        ctx.arc(targetNode.x, targetNode.y, baseR + pulseExpansion * invZoom, 0, Math.PI * 2);
-        ctx.lineWidth = Math.max(1.2, 1.8 * invZoom);
-        ctx.strokeStyle = `rgba(94, 168, 255, ${ringAlpha.toFixed(3)})`;
+        ctx.arc(targetNode.x, targetNode.y, baseR + 4.5 * invZoom, 0, Math.PI * 2);
+        ctx.lineWidth = Math.max(1.1, 1.4 * invZoom);
+        ctx.strokeStyle = `rgba(226, 232, 240, ${wave.toFixed(3)})`;
         ctx.stroke();
       }
     }
