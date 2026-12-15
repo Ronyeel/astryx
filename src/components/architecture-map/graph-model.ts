@@ -5,7 +5,12 @@
  * in overview mode, and switches to radial focus orbits for single-file or
  * single-folder inspection.
  */
-import type { AnalysisGraphEdge, AnalysisGraphNode, ScannedFile } from '@/lib/analysis';
+import type {
+  AnalysisGraphEdge,
+  AnalysisGraphNode,
+  ScannedFile,
+  SourceLanguage,
+} from '@/lib/analysis';
 import type { ClusterHalo, ExplorerGroup, MapEdge, MapNode } from './types';
 import { languageColor, mapPalette } from './palette';
 
@@ -541,6 +546,311 @@ export function hotspotColor(degree: number, maxDegree: number): string {
   if (ratio >= 0.42) return '#f59e0b';
   if (ratio >= 0.18) return '#60a5fa';
   return '#64748b';
+}
+
+export type ImpactRiskLevel = 'low' | 'moderate' | 'high' | 'critical';
+
+export type AffectedFileImpact = {
+  relativePath: string;
+  language: SourceLanguage;
+  depth: number;
+  viaPath: string | null;
+  reExport: boolean;
+  inCycle: boolean;
+  isEntryPoint: boolean;
+  inDegree: number;
+};
+
+export type AffectedModuleImpact = {
+  folder: string;
+  directCount: number;
+  transitiveCount: number;
+  totalCount: number;
+};
+
+export type RefactorImpactReport = {
+  targetPath: string;
+  riskLevel: ImpactRiskLevel;
+  riskScore: number;
+  totalAffected: number;
+  directCount: number;
+  transitiveCount: number;
+  blastPercentage: number;
+  affectedFiles: AffectedFileImpact[];
+  affectedModules: AffectedModuleImpact[];
+  cyclePeers: string[];
+  entryPoints: string[];
+  reExportCount: number;
+  checklist: string[];
+};
+
+function moduleFolderOf(path: string): string {
+  const parts = path.split('/');
+  if (parts.length <= 1) return '(root)';
+  return parts.length > 2 ? parts.slice(0, 2).join('/') : parts[0];
+}
+
+/**
+ * Computes a complete refactor impact report for a target file:
+ * - Multi-hop upstream blast radius with shortest propagation parent (`viaPath`)
+ * - Cycle entanglement (files mutually reachable with the target)
+ * - Affected module/folder spread and impacted top-level entry points
+ * - Deterministic risk score (0-100), risk tier, and actionable safety checklist
+ */
+export function computeRefactorImpact(
+  targetPath: string,
+  nodes: AnalysisGraphNode[],
+  edges: AnalysisGraphEdge[],
+  totalGraphNodes: number,
+  maxDepth = 4,
+): RefactorImpactReport {
+  const nodeByPath = new Map<string, AnalysisGraphNode>();
+  for (const node of nodes) {
+    nodeByPath.set(node.relativePath, node);
+  }
+
+  const incoming = new Map<string, Array<{ from: string; reExport: boolean }>>();
+  const outgoing = new Map<string, string[]>();
+
+  for (const edge of edges) {
+    let inc = incoming.get(edge.toPath);
+    if (!inc) {
+      inc = [];
+      incoming.set(edge.toPath, inc);
+    }
+    inc.push({ from: edge.fromPath, reExport: edge.reExport });
+
+    let out = outgoing.get(edge.fromPath);
+    if (!out) {
+      out = [];
+      outgoing.set(edge.fromPath, out);
+    }
+    out.push(edge.toPath);
+  }
+
+  // BFS downstream to identify files reachable FROM targetPath (for cycle detection).
+  const downstreamReachable = new Set<string>();
+  {
+    const queue: Array<[string, number]> = [[targetPath, 0]];
+    let head = 0;
+    while (head < queue.length) {
+      const [current, depth] = queue[head++];
+      if (depth >= maxDepth) continue;
+      const neighbors = outgoing.get(current);
+      if (!neighbors) continue;
+      for (const next of neighbors) {
+        if (next === targetPath || downstreamReachable.has(next)) continue;
+        downstreamReachable.add(next);
+        queue.push([next, depth + 1]);
+      }
+    }
+  }
+
+  // BFS upstream (dependents that break if targetPath's contract changes),
+  // recording shortest depth, propagation parent, and whether via a re-export.
+  const visited = new Map<string, { depth: number; viaPath: string | null; reExport: boolean }>();
+  {
+    const queue: Array<[string, number]> = [[targetPath, 0]];
+    let head = 0;
+    while (head < queue.length) {
+      const [current, depth] = queue[head++];
+      if (depth >= maxDepth) continue;
+      const importers = incoming.get(current);
+      if (!importers) continue;
+      for (const { from, reExport } of importers) {
+        if (from === targetPath) continue;
+        const existing = visited.get(from);
+        if (existing) {
+          if (reExport && existing.depth === depth + 1) {
+            existing.reExport = true;
+          }
+          continue;
+        }
+        visited.set(from, {
+          depth: depth + 1,
+          viaPath: depth === 0 ? null : current,
+          reExport,
+        });
+        queue.push([from, depth + 1]);
+      }
+    }
+  }
+
+  const affectedFiles: AffectedFileImpact[] = [];
+  const moduleMap = new Map<string, { direct: number; transitive: number }>();
+  const cyclePeers: string[] = [];
+  const entryPoints: string[] = [];
+  let directCount = 0;
+  let reExportCount = 0;
+
+  for (const [relativePath, info] of visited.entries()) {
+    const node = nodeByPath.get(relativePath);
+    const inDegree = node?.inDegree ?? 0;
+    const inCycle = downstreamReachable.has(relativePath);
+    const isEntryPoint = inDegree === 0;
+
+    if (info.depth === 1) directCount += 1;
+    if (info.reExport) reExportCount += 1;
+    if (inCycle) cyclePeers.push(relativePath);
+    if (isEntryPoint) entryPoints.push(relativePath);
+
+    const folder = moduleFolderOf(relativePath);
+    const mod = moduleMap.get(folder) ?? { direct: 0, transitive: 0 };
+    if (info.depth === 1) mod.direct += 1;
+    else mod.transitive += 1;
+    moduleMap.set(folder, mod);
+
+    affectedFiles.push({
+      relativePath,
+      language: node?.language ?? 'typescript',
+      depth: info.depth,
+      viaPath: info.viaPath,
+      reExport: info.reExport,
+      inCycle,
+      isEntryPoint,
+      inDegree,
+    });
+  }
+
+  affectedFiles.sort((a, b) => {
+    if (a.depth !== b.depth) return a.depth - b.depth;
+    if (a.inCycle !== b.inCycle) return a.inCycle ? -1 : 1;
+    if (a.inDegree !== b.inDegree) return b.inDegree - a.inDegree;
+    return compareStrings(a.relativePath, b.relativePath);
+  });
+
+  cyclePeers.sort(compareStrings);
+  entryPoints.sort(compareStrings);
+
+  const affectedModules: AffectedModuleImpact[] = [...moduleMap.entries()]
+    .map(([folder, counts]) => ({
+      folder,
+      directCount: counts.direct,
+      transitiveCount: counts.transitive,
+      totalCount: counts.direct + counts.transitive,
+    }))
+    .sort((a, b) => b.totalCount - a.totalCount || compareStrings(a.folder, b.folder));
+
+  const totalAffected = affectedFiles.length;
+  const transitiveCount = totalAffected - directCount;
+  const denominator = Math.max(totalGraphNodes - 1, 1);
+  const blastPercentage = Math.min(100, Math.round((totalAffected / denominator) * 100));
+
+  // Weighted risk score (0-100) combining direct coupling, ripple spread,
+  // cross-module footprint, cycle entanglement, and entry-point reach.
+  const rawScore =
+    Math.min(35, directCount * 5) +
+    Math.min(25, transitiveCount * 2) +
+    Math.min(15, affectedModules.length * 4) +
+    (cyclePeers.length > 0 ? 15 : 0) +
+    Math.min(10, entryPoints.length * 3);
+  const riskScore = totalAffected === 0 ? 0 : Math.min(100, Math.max(8, rawScore));
+
+  const riskLevel: ImpactRiskLevel =
+    riskScore >= 72 ? 'critical' : riskScore >= 46 ? 'high' : riskScore >= 20 ? 'moderate' : 'low';
+
+  const checklist: string[] = [];
+  if (totalAffected === 0) {
+    checklist.push('Isolated leaf file: safe to refactor or rename with no local dependents.');
+  } else {
+    if (cyclePeers.length > 0) {
+      const sample = cyclePeers
+        .slice(0, 2)
+        .map((p) => p.split('/').at(-1))
+        .join(', ');
+      checklist.push(
+        `Untangle circular dependency with ${sample}${cyclePeers.length > 2 ? ` (+${cyclePeers.length - 2} more)` : ''} before changing exports.`,
+      );
+    }
+    checklist.push(
+      `Update ${directCount} direct importer${directCount === 1 ? '' : 's'} (d=1) if exported signatures change.`,
+    );
+    if (reExportCount > 0) {
+      checklist.push(
+        `Verify ${reExportCount} barrel re-export${reExportCount === 1 ? '' : 's'} so downstream consumers keep resolving cleanly.`,
+      );
+    }
+    if (affectedModules.length > 1) {
+      checklist.push(
+        `Changes cross ${affectedModules.length} modules (${affectedModules
+          .slice(0, 3)
+          .map((m) => m.folder)
+          .join(', ')}); keep backwards-compatible types during migration.`,
+      );
+    }
+    if (entryPoints.length > 0) {
+      const sampleEntries = entryPoints
+        .slice(0, 2)
+        .map((p) => p.split('/').at(-1))
+        .join(', ');
+      checklist.push(
+        `Smoke-test ${entryPoints.length} entry point${entryPoints.length === 1 ? '' : 's'} (${sampleEntries}${entryPoints.length > 2 ? ', ...' : ''}).`,
+      );
+    }
+  }
+
+  return {
+    targetPath,
+    riskLevel,
+    riskScore,
+    totalAffected,
+    directCount,
+    transitiveCount,
+    blastPercentage,
+    affectedFiles,
+    affectedModules,
+    cyclePeers,
+    entryPoints,
+    reExportCount,
+    checklist,
+  };
+}
+
+export function formatRefactorImpactMarkdown(report: RefactorImpactReport): string {
+  const lines: string[] = [
+    `## Refactor Impact: \`${report.targetPath}\``,
+    '',
+    `- **Risk:** ${report.riskLevel.toUpperCase()} (${report.riskScore}/100)`,
+    `- **Blast radius:** ${report.totalAffected} affected file${report.totalAffected === 1 ? '' : 's'} (${report.blastPercentage}% of indexed files)`,
+    `- **Direct callers (d=1):** ${report.directCount}`,
+    `- **Transitive ripple (d=2+):** ${report.transitiveCount}`,
+    `- **Modules touched:** ${report.affectedModules.length}`,
+  ];
+
+  if (report.cyclePeers.length > 0) {
+    lines.push(
+      `- **Circular dependency peers:** ${report.cyclePeers.map((p) => `\`${p}\``).join(', ')}`,
+    );
+  }
+
+  if (report.checklist.length > 0) {
+    lines.push('', '### Safety Checklist');
+    for (const item of report.checklist) {
+      lines.push(`- [ ] ${item}`);
+    }
+  }
+
+  if (report.affectedFiles.length > 0) {
+    lines.push('', '### Affected Files');
+    for (const file of report.affectedFiles.slice(0, 40)) {
+      const via = file.viaPath ? ` (via \`${file.viaPath}\`)` : '';
+      const flags = [
+        file.inCycle ? 'cycle' : '',
+        file.reExport ? 're-export' : '',
+        file.isEntryPoint ? 'entry' : '',
+      ]
+        .filter(Boolean)
+        .join(', ');
+      lines.push(
+        `- \`d=${file.depth}\` \`${file.relativePath}\`${via}${flags ? ` [${flags}]` : ''}`,
+      );
+    }
+    if (report.affectedFiles.length > 40) {
+      lines.push(`- _...and ${report.affectedFiles.length - 40} more files_`);
+    }
+  }
+
+  return lines.join('\n');
 }
 
 export function groupFiles(files: ScannedFile[]): ExplorerGroup[] {

@@ -26,6 +26,7 @@ import { CodeInspector, MapCount, RelationshipList } from './CodeInspector';
 import {
   buildContainmentEdges,
   computeBlastRadius,
+  computeRefactorImpact,
   dependencyRelationId,
   fileNodeId,
   groupFiles,
@@ -36,6 +37,7 @@ import { GraphCanvas, type GraphCanvasHandle, type GraphViewport } from './Graph
 import { ChevronIcon, FolderIcon, SearchIcon } from './Icons';
 import { LanguageIcon } from './LanguageIcon';
 import { ALL_LANGUAGES, LANGUAGE_META, mapPalette } from './palette';
+import { RefactorImpactPanel } from './RefactorImpactPanel';
 import type {
   ExplorerTab,
   LanguageFilter,
@@ -108,6 +110,11 @@ export default function ArchitectureMap({
   const [explorerCollapsed, setExplorerCollapsed] = useState(false);
   const [inspectorCollapsed, setInspectorCollapsed] = useState(false);
   const [detailsCollapsed, setDetailsCollapsed] = useState(false);
+  const [aiDraft, setAiDraft] = useState<{
+    id: number;
+    text: string;
+    mode: 'architecture' | 'file' | 'suggestions';
+  } | null>(null);
   const { explorerWidth, inspectorWidth, detailsWidth, resizeSeparator } = usePaneResize();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -429,6 +436,19 @@ export default function ArchitectureMap({
         ? computeBlastRadius(blastTargetPath, activeGraph.edges, 4)
         : null,
     [activeGraph, blastTargetPath],
+  );
+  const refactorImpact = useMemo(
+    () =>
+      selected && activeGraph
+        ? computeRefactorImpact(
+            selected.relativePath,
+            activeGraph.nodes,
+            activeGraph.edges,
+            activeGraph.totalNodes,
+            4,
+          )
+        : null,
+    [activeGraph, selected],
   );
   const maxFileDegree = useMemo(() => {
     let max = 0;
@@ -1750,6 +1770,7 @@ export default function ArchitectureMap({
                     mapSelectedPath={selected?.relativePath ?? null}
                     mapFocus={mapFocusContext}
                     layout="compact"
+                    externalDraft={aiDraft}
                     onSelectCitation={(path, line) => {
                       setInspectorCollapsed(false);
                       if (selected?.relativePath !== path) {
@@ -1828,33 +1849,6 @@ export default function ArchitectureMap({
                         <MapCount label="Source lines" value={source?.lineCount ?? 0} />
                         <MapCount label="Imported by" value={selected.inDegree} />
                         <MapCount label="Imports" value={selected.outDegree} />
-                        {blastRadius && (
-                          <div className="flex items-baseline justify-between gap-2 pt-1">
-                            <dt className="text-muted-foreground">Blast radius</dt>
-                            <dd className="tabular-nums text-foreground">
-                              <span
-                                className={
-                                  blastRadius.upstream.size > 0
-                                    ? 'font-medium text-amber-300'
-                                    : 'text-muted-foreground'
-                                }
-                              >
-                                {blastRadius.upstream.size} affected
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setMapLens((current) =>
-                                    current === 'impact' ? 'default' : 'impact',
-                                  )
-                                }
-                                className="ml-2 text-[11px] font-medium text-accent hover:underline"
-                              >
-                                {mapLens === 'impact' ? 'Reset' : 'Highlight'}
-                              </button>
-                            </dd>
-                          </div>
-                        )}
                       </dl>
                       {outgoingEdges.length > 0 && (
                         <RelationshipList
@@ -1904,6 +1898,23 @@ export default function ArchitectureMap({
                     </p>
                   )}
                 </section>
+                {refactorImpact && (
+                  <RefactorImpactPanel
+                    report={refactorImpact}
+                    impactLensActive={mapLens === 'impact'}
+                    onToggleImpactLens={() =>
+                      setMapLens((current) => (current === 'impact' ? 'default' : 'impact'))
+                    }
+                    onSelectFile={(path) => {
+                      chooseFile(path);
+                      setInspectorCollapsed(false);
+                    }}
+                    onPlanWithAI={(prompt) => {
+                      setAiDraft({ id: Date.now(), text: prompt, mode: 'suggestions' });
+                      setWorkspacePane('ai');
+                    }}
+                  />
+                )}
               </div>
             )}
           </div>

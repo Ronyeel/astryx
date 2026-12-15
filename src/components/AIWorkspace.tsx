@@ -28,6 +28,7 @@ type AIWorkspaceProps = {
   mapSelectedPath?: string | null;
   mapFocus?: MapFocusContext | null;
   layout?: 'workspace' | 'compact';
+  externalDraft?: { id: number; text: string; mode: GeminiMode } | null;
   onSelectCitation?: (path: string, line: number) => void;
 };
 
@@ -72,6 +73,7 @@ export function AIWorkspace({
   mapSelectedPath,
   mapFocus,
   layout = 'workspace',
+  externalDraft,
   onSelectCitation,
 }: AIWorkspaceProps) {
   const [session, setSession] = useState<Session | null>(null);
@@ -161,6 +163,15 @@ export function AIWorkspace({
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
   }, [messages.length, loading]);
+
+  useEffect(() => {
+    if (!externalDraft) return;
+    setQuestion(externalDraft.text);
+    setMode(externalDraft.mode);
+    window.requestAnimationFrame(() => {
+      questionInputRef.current?.focus();
+    });
+  }, [externalDraft]);
 
   useEffect(() => {
     let mounted = true;
