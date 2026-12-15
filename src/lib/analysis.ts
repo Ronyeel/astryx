@@ -15,17 +15,6 @@ export interface AnalysisProgressEvent {
 export type SourceLanguage =
   'typescript' | 'javascript' | 'rust' | 'python' | 'go' | 'java' | 'cpp' | 'csharp' | 'php';
 
-export type SourceLanguage =
-  | 'typescript'
-  | 'javascript'
-  | 'rust'
-  | 'python'
-  | 'go'
-  | 'java'
-  | 'cpp'
-  | 'csharp'
-  | 'php';
-
 export interface ScannedFile {
   relativePath: string;
   language: SourceLanguage;
