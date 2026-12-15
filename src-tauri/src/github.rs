@@ -235,10 +235,15 @@ fn run_hardened_git(
             "credential.helper=",
         ]);
 
-    if let Some(token) = access_token {
-        cmd.arg("-c").arg(format!(
-            "http.https://github.com/.extraheader=Authorization: Bearer {token}"
-        ));
+    let basic_header = access_token.map(|token| {
+        let encoded = encode_base64(format!("x-access-token:{token}").as_bytes());
+        (
+            encoded.clone(),
+            format!("http.https://github.com/.extraheader=Authorization: Basic {encoded}"),
+        )
+    });
+    if let Some((_, header_arg)) = &basic_header {
+        cmd.arg("-c").arg(header_arg);
     }
 
     cmd.args(args);
@@ -260,7 +265,10 @@ fn run_hardened_git(
     }
 
     let raw_stderr = String::from_utf8_lossy(&output.stderr);
-    let sanitized = scrub_token(&raw_stderr, access_token);
+    let mut sanitized = scrub_token(&raw_stderr, access_token);
+    if let Some((encoded, _)) = &basic_header {
+        sanitized = scrub_token(&sanitized, Some(encoded.as_str()));
+    }
     if sanitized.contains("Authentication failed")
         || sanitized.contains("could not read Username")
         || sanitized.contains("Repository not found")
@@ -274,6 +282,30 @@ fn run_hardened_git(
         .find(|line| !line.trim().is_empty())
         .unwrap_or("Git import failed.");
     Err(format!("GitHub import failed: {}", summary.trim()))
+}
+
+fn encode_base64(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    for chunk in input.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+        let triple = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((triple >> 18) & 0x3F) as usize] as char);
+        out.push(TABLE[((triple >> 12) & 0x3F) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(TABLE[((triple >> 6) & 0x3F) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(TABLE[(triple & 0x3F) as usize] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
 }
 
 fn scrub_token(text: &str, access_token: Option<&str>) -> String {
@@ -383,6 +415,10 @@ mod tests {
         assert_eq!(
             scrub_token("fatal: header Bearer gho_secret failed", Some("gho_secret")),
             "fatal: header Bearer [REDACTED] failed"
+        );
+        assert_eq!(
+            super::encode_base64(b"x-access-token:abc"),
+            "eC1hY2Nlc3MtdG9rZW46YWJj"
         );
     }
 }
