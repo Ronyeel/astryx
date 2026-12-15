@@ -12,6 +12,8 @@ const FREE_GEMINI_MODELS = [
 ] as const;
 const MAX_REQUEST_BYTES = 260_000;
 const MAX_CONTENTS = 12;
+const WINDOW_5H_LIMIT = 40;
+const WEEKLY_LIMIT = 200;
 const FALLBACK_MODEL_TIMEOUT_MS = 14_000;
 const FINAL_MODEL_TIMEOUT_MS = 25_000;
 const RATE_LIMIT_COOLDOWN_MS = 60_000;
@@ -68,6 +70,76 @@ const SYSTEM_INSTRUCTION =
 
 type JsonRecord = Record<string, unknown>;
 
+type QuotaSnapshot = {
+  allowed: boolean;
+  window5hUsed: number;
+  window5hLimit: number;
+  window5hResetAt: string | null;
+  weeklyUsed: number;
+  weeklyLimit: number;
+  weeklyResetAt: string | null;
+};
+
+async function callQuotaRpc(
+  rpcName: 'get_ai_quota' | 'consume_ai_quota',
+  userId: string,
+): Promise<QuotaSnapshot | null> {
+  const supabaseUrl = Deno.env.get('SUPABASE_URL');
+  const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+  if (!supabaseUrl || !serviceRoleKey) return null;
+
+  try {
+    const response = await fetch(`${supabaseUrl.replace(/\/$/, '')}/rest/v1/rpc/${rpcName}`, {
+      method: 'POST',
+      headers: {
+        apikey: serviceRoleKey,
+        authorization: `Bearer ${serviceRoleKey}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        p_user_id: userId,
+        p_limit_5h: WINDOW_5H_LIMIT,
+        p_limit_weekly: WEEKLY_LIMIT,
+      }),
+      signal: AbortSignal.timeout(4_000),
+    });
+    if (!response.ok) return null;
+    const data: unknown = await response.json();
+    if (!isRecord(data)) return null;
+    if (
+      typeof data.window5hUsed !== 'number' ||
+      typeof data.window5hLimit !== 'number' ||
+      typeof data.weeklyUsed !== 'number' ||
+      typeof data.weeklyLimit !== 'number'
+    ) {
+      return null;
+    }
+    return {
+      allowed: data.allowed !== false,
+      window5hUsed: data.window5hUsed,
+      window5hLimit: data.window5hLimit,
+      window5hResetAt: typeof data.window5hResetAt === 'string' ? data.window5hResetAt : null,
+      weeklyUsed: data.weeklyUsed,
+      weeklyLimit: data.weeklyLimit,
+      weeklyResetAt: typeof data.weeklyResetAt === 'string' ? data.weeklyResetAt : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function publicUsage(quota: QuotaSnapshot | null) {
+  if (!quota) return undefined;
+  return {
+    window5hUsed: quota.window5hUsed,
+    window5hLimit: quota.window5hLimit,
+    window5hResetAt: quota.window5hResetAt,
+    weeklyUsed: quota.weeklyUsed,
+    weeklyLimit: quota.weeklyLimit,
+    weeklyResetAt: quota.weeklyResetAt,
+  };
+}
+
 function isRecord(value: unknown): value is JsonRecord {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
@@ -96,13 +168,46 @@ function isContents(value: unknown): value is JsonRecord[] {
 
 export default {
   fetch: withSupabase({ auth: 'user' }, async (request, context) => {
+    const userId = context.userClaims?.sub ?? context.userClaims?.id;
+    if (!userId) {
+      return Response.json({ error: 'Sign in to use ASTRYX AI.' }, { status: 401 });
+    }
+
+    if (request.method === 'GET') {
+      const quota = await callQuotaRpc('get_ai_quota', userId);
+      return Response.json({
+        usage: publicUsage(quota) ?? {
+          window5hUsed: 0,
+          window5hLimit: WINDOW_5H_LIMIT,
+          window5hResetAt: null,
+          weeklyUsed: 0,
+          weeklyLimit: WEEKLY_LIMIT,
+          weeklyResetAt: null,
+        },
+      });
+    }
+
     if (request.method !== 'POST') {
       return Response.json({ error: 'Method not allowed.' }, { status: 405 });
     }
 
-    const userId = context.userClaims?.sub ?? context.userClaims?.id;
-    if (!userId) {
-      return Response.json({ error: 'Sign in to use ASTRYX AI.' }, { status: 401 });
+    if (request.method === 'GET') {
+      const quota = await callQuotaRpc('get_ai_quota', userId);
+      return Response.json({
+        usage:
+          publicUsage(quota) ?? {
+            window5hUsed: 0,
+            window5hLimit: WINDOW_5H_LIMIT,
+            window5hResetAt: null,
+            weeklyUsed: 0,
+            weeklyLimit: WEEKLY_LIMIT,
+            weeklyResetAt: null,
+          },
+      });
+    }
+
+    if (request.method !== 'POST') {
+      return Response.json({ error: 'Method not allowed.' }, { status: 405 });
     }
 
     let payload: unknown;
@@ -154,6 +259,22 @@ export default {
     }
 
     const activeRunId = typeof runId === 'string' ? runId : crypto.randomUUID();
+    let usageSnapshot: QuotaSnapshot | null = null;
+    if (runId === undefined) {
+      usageSnapshot = await callQuotaRpc('consume_ai_quota', userId);
+      if (usageSnapshot && !usageSnapshot.allowed) {
+        const hit5h = usageSnapshot.window5hUsed >= usageSnapshot.window5hLimit;
+        return Response.json(
+          {
+            error: hit5h
+              ? '5-hour AI limit reached. Check Usage to see when your window resets.'
+              : 'Weekly AI limit reached. Check Usage to see when your window resets.',
+            usage: publicUsage(usageSnapshot),
+          },
+          { status: 429 },
+        );
+      }
+    }
 
     const baseOrder = requestedModel
       ? [requestedModel, ...FREE_GEMINI_MODELS.filter((model) => model !== requestedModel)]
@@ -273,6 +394,7 @@ export default {
       runId: activeRunId,
       model: generated.model,
       gemini: generated.body,
+      ...(usageSnapshot ? { usage: publicUsage(usageSnapshot) } : {}),
     });
   }),
 };

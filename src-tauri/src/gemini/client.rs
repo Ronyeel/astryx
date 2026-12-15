@@ -3,12 +3,25 @@
 //! Restricts target URLs to HTTPS Supabase endpoints (or localhost in dev) and
 //! classifies transient HTTP/network errors as retryable for model fallback.
 
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiUsageQuota {
+    pub window_5h_used: u32,
+    pub window_5h_limit: u32,
+    pub window_5h_reset_at: Option<String>,
+    pub weekly_used: u32,
+    pub weekly_limit: u32,
+    pub weekly_reset_at: Option<String>,
+}
 
 pub(super) struct GeminiRunResponse {
     pub gemini: Value,
     pub run_id: String,
     pub model: String,
+    pub usage: Option<AiUsageQuota>,
 }
 
 pub(super) enum RequestFailure {
@@ -134,6 +147,10 @@ pub(super) async fn request_gemini(
                 RequestFailure::Retryable("The AI service returned an invalid model.".to_owned())
             })?
             .to_owned(),
+        usage: response
+            .get("usage")
+            .cloned()
+            .and_then(|value| serde_json::from_value::<AiUsageQuota>(value).ok()),
     })
 }
 

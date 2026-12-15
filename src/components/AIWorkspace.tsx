@@ -19,6 +19,7 @@ import {
   subscribeGoogleAuth,
   supabase,
 } from '@/lib/supabase';
+import { AIUsageIndicator } from '@/components/AIUsageIndicator';
 import brandLogo from '@/assets/brand/astryx-logo.webp';
 
 type AIWorkspaceProps = {
@@ -538,6 +539,7 @@ export function AIWorkspace({
               New chat
             </button>
           )}
+          <AIUsageIndicator userId={session.user.id} />
           {!compact && (
             <span className="hidden max-w-44 truncate text-[11px] text-muted-foreground md:inline">
               {session.user.email}

@@ -16,7 +16,7 @@ use serde_json::{json, Value};
 use tauri::State;
 
 use crate::{analysis_store, project_store, AppState};
-use client::{request_gemini, supabase_function_url, RequestFailure};
+use client::{request_gemini, supabase_function_url, AiUsageQuota, RequestFailure};
 use context::{extract_candidate_and_calls, make_context, make_prompt, parse_draft, user_message};
 use tools::{
     is_scanned_file, read_source_excerpt, run_agent_tool, validate_relative_path, AgentToolContext,
@@ -64,6 +64,8 @@ pub struct GeminiExplanation {
     pub suggestions: Vec<GeminiSuggestion>,
     pub citations: Vec<GeminiCitation>,
     pub model: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub usage: Option<AiUsageQuota>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -251,10 +253,11 @@ pub async fn explain_codebase(
             valid_citations: &mut valid_citations,
         };
         match run_explanation_session(&mut round_ctx, &prompt, initial_model).await {
-            Ok((draft, model)) => {
+            Ok((draft, model, usage)) => {
                 return Ok(finalize_explanation(
                     draft,
                     model,
+                    usage,
                     &valid_paths,
                     &valid_citations,
                 ));
@@ -290,10 +293,11 @@ async fn run_explanation_session(
     ctx: &mut RunContext<'_>,
     prompt: &str,
     initial_model: Option<&str>,
-) -> Result<(context::GeminiDraft, String), RequestFailure> {
+) -> Result<(context::GeminiDraft, String, Option<AiUsageQuota>), RequestFailure> {
     let mut contents = vec![user_message(prompt)];
     let mut run_id: Option<String> = None;
     let mut pinned_model: Option<String> = initial_model.map(str::to_owned);
+    let mut latest_usage: Option<AiUsageQuota> = None;
     let mut tool_call_count = 0usize;
     let mut seen_tool_calls = HashSet::<String>::new();
 
@@ -320,6 +324,9 @@ async fn run_explanation_session(
         };
 
         let current_model = response.model.clone();
+        if response.usage.is_some() {
+            latest_usage = response.usage;
+        }
         run_id = Some(response.run_id);
         pinned_model = Some(current_model.clone());
 
@@ -327,7 +334,7 @@ async fn run_explanation_session(
             extract_candidate_and_calls(&response.gemini).map_err(RequestFailure::Retryable)?;
         if tool_calls.is_empty() {
             let draft = parse_draft(&response.gemini).map_err(RequestFailure::Retryable)?;
-            return Ok((draft, current_model));
+            return Ok((draft, current_model, latest_usage));
         }
         if !allow_tools {
             return Err(RequestFailure::Fatal(
@@ -386,6 +393,7 @@ async fn run_explanation_session(
 fn finalize_explanation(
     draft: context::GeminiDraft,
     model: String,
+    usage: Option<AiUsageQuota>,
     valid_paths: &HashSet<String>,
     valid_citations: &HashSet<(String, usize)>,
 ) -> GeminiExplanation {
@@ -415,5 +423,6 @@ fn finalize_explanation(
         suggestions: suggestions.into_iter().take(5).collect(),
         citations,
         model,
+        usage,
     }
 }

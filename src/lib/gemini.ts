@@ -3,6 +3,12 @@
  * including an in-memory LRU cache and map-location context formatting.
  */
 import { invoke } from '@tauri-apps/api/core';
+import {
+  computeAiUsage,
+  formatResetCountdown,
+  recordAiUsage,
+  type AiUsageQuota,
+} from '@/lib/ai-usage';
 import { supabase, supabasePublishableKey, supabaseUrl } from '@/lib/supabase';
 
 export interface GeminiCitation {
@@ -22,6 +28,7 @@ export interface GeminiExplanation {
   suggestions: GeminiSuggestion[];
   citations: GeminiCitation[];
   model: string;
+  usage?: AiUsageQuota;
 }
 
 export type GeminiMode = 'architecture' | 'file' | 'suggestions';
@@ -125,6 +132,20 @@ export async function explainCodebase(request: {
   if (error) throw error;
   if (!data.session) throw new Error('Sign in with Google or GitHub before asking AI.');
 
+  const userId = data.session.user.id;
+  const currentUsage = computeAiUsage(userId);
+  if (currentUsage.isLimited) {
+    const hit5h = currentUsage.window5h.remaining === 0;
+    const resetText = formatResetCountdown(
+      hit5h ? currentUsage.window5h.resetAtMs : currentUsage.weekly.resetAtMs,
+    );
+    throw new Error(
+      hit5h
+        ? `5-hour AI limit reached.${resetText ? ` ${resetText}.` : ''}`
+        : `Weekly AI limit reached.${resetText ? ` ${resetText}.` : ''}`,
+    );
+  }
+
   const invokeRequest = (accessToken: string) =>
     invoke<GeminiExplanation>('explain_codebase', {
       request: {
@@ -150,6 +171,7 @@ export async function explainCodebase(request: {
     result = await invokeRequest(refreshed.session.access_token);
   }
 
+  recordAiUsage(userId, result.usage);
   storeCachedExplanation(key, result);
   return result;
 }
