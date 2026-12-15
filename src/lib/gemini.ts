@@ -3,6 +3,7 @@
  * including an in-memory LRU cache and map-location context formatting.
  */
 import { invoke } from '@tauri-apps/api/core';
+import { publishAiActivity } from '@/lib/ai-activity';
 import {
   computeAiUsage,
   formatResetCountdown,
@@ -157,18 +158,42 @@ export async function explainCodebase(request: {
     });
 
   let result: GeminiExplanation;
+  publishAiActivity({
+    projectId: request.projectId,
+    analysisId: request.analysisId,
+    active: true,
+    kind: request.selectedPath ? 'read' : 'graph',
+    target: request.selectedPath ?? request.selectedFolder ?? null,
+    label: request.selectedPath
+      ? `Reading ${request.selectedPath}`
+      : request.selectedFolder
+        ? `Inspecting module ${request.selectedFolder}/`
+        : 'Scanning project graph…',
+  });
+
   try {
-    result = await invokeRequest(data.session.access_token);
-  } catch (reason) {
-    if (!isUnauthorized(reason)) throw reason;
+    try {
+      result = await invokeRequest(data.session.access_token);
+    } catch (reason) {
+      if (!isUnauthorized(reason)) throw reason;
 
-    const { data: refreshed, error: refreshError } = await supabase.auth.refreshSession();
-    if (refreshError) throw refreshError;
-    if (!refreshed.session) {
-      throw new Error('Your Google sign-in expired and could not be refreshed. Sign in again.');
+      const { data: refreshed, error: refreshError } = await supabase.auth.refreshSession();
+      if (refreshError) throw refreshError;
+      if (!refreshed.session) {
+        throw new Error('Your Google sign-in expired and could not be refreshed. Sign in again.');
+      }
+
+      result = await invokeRequest(refreshed.session.access_token);
     }
-
-    result = await invokeRequest(refreshed.session.access_token);
+  } finally {
+    publishAiActivity({
+      projectId: request.projectId,
+      analysisId: request.analysisId,
+      active: false,
+      kind: 'done',
+      target: null,
+      label: 'Done',
+    });
   }
 
   recordAiUsage(userId, result.usage);

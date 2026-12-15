@@ -10,6 +10,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import type { CSSProperties } from 'react';
+import { useAiActivity } from '@/lib/ai-activity';
 import {
   getAnalysisSource,
   getAnalysisGraph,
@@ -29,6 +30,7 @@ import {
   computeRefactorImpact,
   dependencyRelationId,
   fileNodeId,
+  folderNodeId,
   groupFiles,
   hotspotColor,
   layoutNodes,
@@ -115,6 +117,7 @@ export default function ArchitectureMap({
     text: string;
     mode: 'architecture' | 'file' | 'suggestions';
   } | null>(null);
+  const aiActivity = useAiActivity(projectId);
   const { explorerWidth, inspectorWidth, detailsWidth, resizeSeparator } = usePaneResize();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -449,6 +452,31 @@ export default function ArchitectureMap({
           )
         : null,
     [activeGraph, selected],
+  );
+  const aiTargetSet = useMemo(() => {
+    if (!aiActivity.active) return null;
+    const targets = new Set<string>(aiActivity.visitedTargets);
+    if (aiActivity.current?.target) {
+      targets.add(aiActivity.current.target);
+    }
+    return targets.size > 0 ? targets : null;
+  }, [aiActivity]);
+  const aiFocusNodeIds = useMemo(() => {
+    if (!aiTargetSet) return undefined;
+    const ids = new Set<string>();
+    for (const target of aiTargetSet) {
+      ids.add(fileNodeId(target));
+      ids.add(folderNodeId(target));
+      const parts = target.split('/');
+      if (parts.length > 1) {
+        const folder = parts.length > 2 ? parts.slice(0, 2).join('/') : parts[0];
+        if (folder) ids.add(folderNodeId(folder));
+      }
+    }
+    return ids;
+  }, [aiTargetSet]);
+  const aiReadingSelected = Boolean(
+    aiActivity.active && selected && aiTargetSet?.has(selected.relativePath),
   );
   const maxFileDegree = useMemo(() => {
     let max = 0;
@@ -1429,60 +1457,95 @@ export default function ArchitectureMap({
                       </button>
                     </div>
                     <div className="px-1">
-                      {explorerGroups.map((group) => (
-                        <details
-                          className="group"
-                          key={`${group.name}:${explorerTreeVersion}`}
-                          open={explorerAllOpen || Boolean(explorerFilter.trim())}
-                        >
-                          <summary className="flex h-6 cursor-pointer list-none items-center gap-1.5 rounded px-1.5 text-xs text-muted-foreground hover:bg-background hover:text-foreground">
-                            <ChevronIcon
-                              direction="right"
-                              className="h-3 w-3 shrink-0 transition-transform group-open:rotate-90"
-                            />
-                            <FolderIcon className="h-3.5 w-3.5 shrink-0 text-muted-foreground/80" />
-                            <span className="min-w-0 flex-1 truncate font-medium text-foreground/90">
-                              {group.name}
-                            </span>
-                            <span className="shrink-0 text-[10px] tabular-nums text-muted-foreground/75">
-                              {group.files.length}
-                            </span>
-                          </summary>
-                          <ul className="ml-3 border-l border-border/60 pl-1">
-                            {group.files.map((file) => {
-                              const isActive =
-                                (selected?.relativePath ?? focusedPath) === file.relativePath;
-                              return (
-                                <li key={file.relativePath}>
-                                  <button
-                                    type="button"
-                                    aria-current={isActive ? 'true' : undefined}
-                                    onClick={() => {
-                                      chooseFile(file.relativePath, file.language);
-                                      setWorkspacePane('details');
-                                    }}
-                                    className={`flex h-6 w-full items-center gap-2 rounded-r border-l-2 px-2 text-left text-xs transition-colors ${
-                                      isActive
-                                        ? 'border-accent bg-accent/15 text-foreground'
-                                        : 'border-transparent text-muted-foreground hover:bg-background hover:text-foreground'
-                                    }`}
-                                    title={file.relativePath}
-                                  >
-                                    <LanguageIcon
-                                      language={file.language}
-                                      fileName={file.relativePath}
-                                      className="h-3.5 w-3.5 shrink-0"
-                                    />
-                                    <span className="min-w-0 flex-1 truncate font-mono text-[11.5px]">
-                                      {file.relativePath.split('/').at(-1)}
-                                    </span>
-                                  </button>
-                                </li>
-                              );
-                            })}
-                          </ul>
-                        </details>
-                      ))}
+                      {explorerGroups.map((group) => {
+                        const groupAiReading = Boolean(
+                          aiTargetSet &&
+                          [...aiTargetSet].some(
+                            (target) =>
+                              target === group.name || target.startsWith(`${group.name}/`),
+                          ),
+                        );
+                        return (
+                          <details
+                            className="group"
+                            key={`${group.name}:${explorerTreeVersion}`}
+                            open={explorerAllOpen || Boolean(explorerFilter.trim())}
+                          >
+                            <summary
+                              className={`flex h-6 cursor-pointer list-none items-center gap-1.5 rounded px-1.5 text-xs hover:bg-background hover:text-foreground ${
+                                groupAiReading
+                                  ? 'ai-reading-row text-accent'
+                                  : 'text-muted-foreground'
+                              }`}
+                            >
+                              <ChevronIcon
+                                direction="right"
+                                className="h-3 w-3 shrink-0 transition-transform group-open:rotate-90"
+                              />
+                              <FolderIcon
+                                className={`h-3.5 w-3.5 shrink-0 ${groupAiReading ? 'text-accent' : 'text-muted-foreground/80'}`}
+                              />
+                              <span
+                                className={`min-w-0 flex-1 truncate font-medium ${groupAiReading ? 'text-foreground' : 'text-foreground/90'}`}
+                              >
+                                {group.name}
+                              </span>
+                              {groupAiReading ? (
+                                <span
+                                  className="ai-sonar-dot h-1.5 w-1.5 shrink-0 rounded-full bg-accent"
+                                  aria-label="AI inspecting folder"
+                                />
+                              ) : (
+                                <span className="shrink-0 text-[10px] tabular-nums text-muted-foreground/75">
+                                  {group.files.length}
+                                </span>
+                              )}
+                            </summary>
+                            <ul className="ml-3 border-l border-border/60 pl-1">
+                              {group.files.map((file) => {
+                                const isActive =
+                                  (selected?.relativePath ?? focusedPath) === file.relativePath;
+                                const isAiReading = Boolean(aiTargetSet?.has(file.relativePath));
+                                return (
+                                  <li key={file.relativePath}>
+                                    <button
+                                      type="button"
+                                      aria-current={isActive ? 'true' : undefined}
+                                      onClick={() => {
+                                        chooseFile(file.relativePath, file.language);
+                                        setWorkspacePane('details');
+                                      }}
+                                      className={`flex h-6 w-full items-center gap-2 rounded-r border-l-2 px-2 text-left text-xs transition-colors ${
+                                        isAiReading
+                                          ? 'ai-reading-row border-accent text-foreground'
+                                          : isActive
+                                            ? 'border-accent bg-accent/15 text-foreground'
+                                            : 'border-transparent text-muted-foreground hover:bg-background hover:text-foreground'
+                                      }`}
+                                      title={file.relativePath}
+                                    >
+                                      <LanguageIcon
+                                        language={file.language}
+                                        fileName={file.relativePath}
+                                        className="h-3.5 w-3.5 shrink-0"
+                                      />
+                                      <span className="min-w-0 flex-1 truncate font-mono text-[11.5px]">
+                                        {file.relativePath.split('/').at(-1)}
+                                      </span>
+                                      {isAiReading && (
+                                        <span
+                                          className="ai-sonar-dot h-1.5 w-1.5 shrink-0 rounded-full bg-accent"
+                                          aria-label="AI reading file"
+                                        />
+                                      )}
+                                    </button>
+                                  </li>
+                                );
+                              })}
+                            </ul>
+                          </details>
+                        );
+                      })}
                     </div>
                   </>
                 ) : (
@@ -1514,6 +1577,7 @@ export default function ArchitectureMap({
               sourceLoadingMore={sourceLoadingMore}
               sourceError={sourceError}
               outgoingEdges={outgoingEdges}
+              aiReading={aiReadingSelected}
               onShowMore={loadMoreSourceLines}
               onCollapse={() => setInspectorCollapsed(true)}
             />
@@ -1618,10 +1682,32 @@ export default function ArchitectureMap({
             </div>
           </div>
           <div
-            className={`code-graph-canvas relative min-h-0 flex-1 ${focusedPath || selectedFolder ? 'has-file-focus' : ''} ${!focusedPath && !selectedFolder ? 'is-overview-map' : ''}`}
+            className={`code-graph-canvas relative min-h-0 flex-1 ${focusedPath || selectedFolder ? 'has-file-focus' : ''} ${!focusedPath && !selectedFolder ? 'is-overview-map' : ''} ${aiActivity.active ? 'ai-takeover-glow' : ''}`}
             ref={graphCanvasRef}
             aria-label="Interactive file dependency graph"
           >
+            {aiActivity.active && (
+              <>
+                <span
+                  className="ai-scan-track pointer-events-none absolute inset-x-0 top-0 z-20 h-[2px] bg-border/40"
+                  aria-hidden="true"
+                />
+                <div
+                  className="pointer-events-none absolute right-3 top-3 z-20 flex max-w-[calc(100%-1.5rem)] items-center gap-2 rounded-md border border-accent/40 bg-card/95 px-2.5 py-1.5 text-xs shadow-lg"
+                  role="status"
+                  aria-live="polite"
+                >
+                  <span
+                    className="ai-sonar-dot h-2 w-2 shrink-0 rounded-full bg-accent"
+                    aria-hidden="true"
+                  />
+                  <span className="shrink-0 font-medium text-accent">AI</span>
+                  <span className="min-w-0 truncate font-mono text-[11px] text-foreground">
+                    {aiActivity.current?.label ?? 'Inspecting codebase…'}
+                  </span>
+                </div>
+              </>
+            )}
             {(focusedPath || selectedFolder || overviewHighlightPath) && (
               <div
                 className="absolute left-3 top-3 z-20 flex max-w-[calc(100%-1.5rem)] items-center gap-2 rounded-md border border-border-strong bg-card/95 px-2.5 py-1.5 text-xs shadow-md"
@@ -1666,6 +1752,7 @@ export default function ArchitectureMap({
                 nodes={nodes}
                 edges={edges}
                 halos={halos}
+                aiFocusNodeIds={aiFocusNodeIds}
                 onNodeClick={(node) => {
                   if (node.data.kind === 'file') {
                     const clickedPath = node.data.file.relativePath;
@@ -1726,13 +1813,19 @@ export default function ArchitectureMap({
                 Details
               </button>
               <button
-                className={`rounded px-2 py-1 text-xs font-medium transition-colors ${workspacePane === 'ai' ? 'bg-card text-foreground' : 'text-muted-foreground hover:text-foreground'}`}
+                className={`inline-flex items-center gap-1.5 rounded px-2 py-1 text-xs font-medium transition-colors ${workspacePane === 'ai' ? 'bg-card text-foreground' : 'text-muted-foreground hover:text-foreground'}`}
                 type="button"
                 role="tab"
                 aria-selected={workspacePane === 'ai'}
                 onClick={() => setWorkspacePane('ai')}
               >
-                AI
+                <span>AI</span>
+                {aiActivity.active && (
+                  <span
+                    className="ai-sonar-dot h-1.5 w-1.5 rounded-full bg-accent"
+                    aria-label="AI reading codebase"
+                  />
+                )}
               </button>
             </div>
             <button
@@ -1887,6 +1980,7 @@ export default function ArchitectureMap({
                             sourceLoadingMore={sourceLoadingMore}
                             sourceError={sourceError}
                             outgoingEdges={outgoingEdges}
+                            aiReading={aiReadingSelected}
                             onShowMore={loadMoreSourceLines}
                           />
                         </div>

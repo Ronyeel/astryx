@@ -7,8 +7,9 @@
 use std::collections::HashSet;
 
 use serde_json::{json, Value};
+use tauri::AppHandle;
 
-use super::context::SourceExcerpt;
+use super::{context::SourceExcerpt, emit_ai_activity};
 use crate::{
     analysis_store,
     path_guard::{read_project_file_limited, safe_relative_path, ProjectReadError},
@@ -22,6 +23,7 @@ const MAX_AGENT_GRAPH_NODES: usize = 35;
 const MAX_AGENT_GRAPH_EDGES: usize = 50;
 
 pub(super) struct AgentToolContext<'a> {
+    pub app: &'a AppHandle,
     pub state: &'a AppState,
     pub project_id: &'a str,
     pub analysis_id: &'a str,
@@ -77,6 +79,15 @@ pub(super) async fn run_agent_tool(
                 .ok_or_else(|| {
                     "Provide a filename or path fragment under 160 characters.".to_owned()
                 })?;
+            emit_ai_activity(
+                ctx.app,
+                ctx.project_id,
+                ctx.analysis_id,
+                true,
+                "search",
+                Some(query),
+                format!("Searching files for \"{query}\""),
+            );
             let files = analysis_store::search_files(
                 &ctx.state.database,
                 ctx.project_id,
@@ -95,6 +106,15 @@ pub(super) async fn run_agent_tool(
                 .and_then(Value::as_str)
                 .ok_or_else(|| "Provide the exact relative path of a scanned file.".to_owned())?;
             let relative_path = validate_relative_path(relative_path)?.to_owned();
+            emit_ai_activity(
+                ctx.app,
+                ctx.project_id,
+                ctx.analysis_id,
+                true,
+                "read",
+                Some(&relative_path),
+                format!("Reading {relative_path}"),
+            );
             if !is_scanned_file(
                 &ctx.state.database,
                 ctx.project_id,
@@ -145,6 +165,18 @@ pub(super) async fn run_agent_tool(
                 }
                 Some(_) => return Err("The architecture focus path must be a string.".to_owned()),
             };
+            emit_ai_activity(
+                ctx.app,
+                ctx.project_id,
+                ctx.analysis_id,
+                true,
+                "inspect",
+                focus_path.as_deref(),
+                match focus_path.as_deref() {
+                    Some(path) => format!("Inspecting dependencies of {path}"),
+                    None => "Inspecting project architecture".to_owned(),
+                },
+            );
             if let Some(path) = focus_path.as_deref() {
                 if !is_scanned_file(&ctx.state.database, ctx.project_id, ctx.analysis_id, path)
                     .await?

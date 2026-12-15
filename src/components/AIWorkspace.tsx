@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
+import { useAiActivity, type AiActivityKind } from '@/lib/ai-activity';
 import type { ScannedFile } from '@/lib/analysis';
 import { searchAnalysisFiles } from '@/lib/analysis';
 import { readErrorMessage } from '@/lib/format';
@@ -104,6 +105,7 @@ export function AIWorkspace({
   const [fileError, setFileError] = useState<string | null>(null);
   const [searchingFiles, setSearchingFiles] = useState(false);
   const [loading, setLoading] = useState(false);
+  const aiActivity = useAiActivity(projectId);
 
   const authTimeoutRef = useRef<number | null>(null);
   const questionInputRef = useRef<HTMLTextAreaElement | null>(null);
@@ -163,7 +165,7 @@ export function AIWorkspace({
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-  }, [messages.length, loading]);
+  }, [messages.length, loading, aiActivity.steps.length]);
 
   useEffect(() => {
     if (!externalDraft) return;
@@ -851,13 +853,51 @@ export function AIWorkspace({
               })}
 
               {loading && (
-                <div className="flex items-center gap-2.5" role="status">
-                  <div className="grid h-6 w-6 shrink-0 place-items-center rounded-full border border-border bg-card">
+                <div className="flex min-w-0 items-start gap-2.5" role="status" aria-live="polite">
+                  <div className="relative mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-full border border-accent/40 bg-card">
                     <img className="h-3.5 w-3.5 object-contain" src={brandLogo} alt="" />
+                    <span
+                      className="ai-sonar-dot absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-accent"
+                      aria-hidden="true"
+                    />
                   </div>
-                  <span className="text-xs text-muted-foreground">
-                    Inspecting codebase context…
-                  </span>
+                  <div className="ai-takeover-glow relative min-w-0 flex-1 overflow-hidden rounded-lg border border-border-strong bg-card px-3 py-2.5">
+                    <span
+                      className="ai-scan-track pointer-events-none absolute inset-x-0 top-0 h-[2px] bg-border"
+                      aria-hidden="true"
+                    />
+                    <div className="flex min-w-0 items-center gap-2">
+                      <span className="shrink-0 rounded bg-accent/15 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-accent">
+                        {activityBadge(aiActivity.current?.kind ?? 'graph')}
+                      </span>
+                      <span className="min-w-0 truncate text-xs font-medium text-foreground">
+                        {aiActivity.current?.label ?? 'Inspecting codebase context…'}
+                      </span>
+                    </div>
+                    {aiActivity.steps.length > 0 && (
+                      <ul className="mt-2 space-y-1 border-t border-border/60 pt-2">
+                        {aiActivity.steps.map((step, idx) => {
+                          const isCurrent = idx === aiActivity.steps.length - 1;
+                          return (
+                            <li
+                              key={step.id}
+                              className={`flex min-w-0 items-center gap-2 text-[11px] ${
+                                isCurrent ? 'text-foreground' : 'text-muted-foreground/75'
+                              }`}
+                            >
+                              <span
+                                className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                                  isCurrent ? 'ai-sonar-dot bg-accent' : 'bg-emerald-400/75'
+                                }`}
+                                aria-hidden="true"
+                              />
+                              <span className="min-w-0 truncate font-mono">{step.label}</span>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    )}
+                  </div>
                 </div>
               )}
               <div ref={messagesEndRef} />
@@ -1096,6 +1136,21 @@ function renderInlineFormatting(text: string) {
     }
     return <Fragment key={index}>{part}</Fragment>;
   });
+}
+
+function activityBadge(kind: AiActivityKind): string {
+  switch (kind) {
+    case 'read':
+      return 'Reading';
+    case 'inspect':
+      return 'Inspecting';
+    case 'search':
+      return 'Searching';
+    case 'think':
+      return 'Thinking';
+    default:
+      return 'Scanning';
+  }
 }
 
 function readError(error: unknown): string {

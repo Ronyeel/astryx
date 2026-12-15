@@ -57,6 +57,7 @@ export function CodeInspector({
   sourceLoadingMore,
   sourceError,
   outgoingEdges,
+  aiReading = false,
   onShowMore,
   onCollapse,
 }: {
@@ -67,6 +68,7 @@ export function CodeInspector({
   sourceLoadingMore: boolean;
   sourceError: string | null;
   outgoingEdges: AnalysisGraph['edges'];
+  aiReading?: boolean;
   onShowMore: () => void;
   onCollapse?: () => void;
 }) {
@@ -90,13 +92,16 @@ export function CodeInspector({
   const pathParts = selected ? selected.relativePath.split('/') : [];
 
   return (
-    <section className="flex h-full min-h-0 flex-col bg-background" aria-label="Inspector">
+    <section
+      className={`flex h-full min-h-0 flex-col bg-background ${aiReading ? 'ai-takeover-glow' : ''}`}
+      aria-label="Inspector"
+    >
       {/* VS Code-style editor tab strip */}
       <header className="flex h-9 shrink-0 items-stretch justify-between border-b border-border bg-card-subtle">
         {selected && fileName ? (
           <div className="relative flex min-w-0 max-w-[82%] items-center gap-2 border-r border-border bg-background px-3 text-xs text-foreground">
             <span
-              className="pointer-events-none absolute inset-x-0 top-0 h-[2px] bg-accent"
+              className={`pointer-events-none absolute inset-x-0 top-0 h-[2px] bg-accent ${aiReading ? 'ai-scan-track' : ''}`}
               aria-hidden="true"
             />
             <LanguageIcon
@@ -116,7 +121,16 @@ export function CodeInspector({
             <h4 className="text-xs font-medium text-muted-foreground">Inspector</h4>
           </div>
         )}
-        <div className="flex shrink-0 items-center px-1.5">
+        <div className="flex shrink-0 items-center gap-1.5 px-1.5">
+          {aiReading && (
+            <span className="inline-flex items-center gap-1.5 rounded bg-accent/15 px-1.5 py-0.5 text-[10px] font-medium text-accent">
+              <span
+                className="ai-sonar-dot h-1.5 w-1.5 rounded-full bg-accent"
+                aria-hidden="true"
+              />
+              <span className="hidden sm:inline">AI reading</span>
+            </span>
+          )}
           {onCollapse && (
             <button
               className="rounded p-1 text-muted-foreground hover:bg-card hover:text-foreground"

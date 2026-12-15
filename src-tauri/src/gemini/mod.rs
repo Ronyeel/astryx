@@ -13,7 +13,7 @@ use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use tauri::State;
+use tauri::{AppHandle, Emitter, State};
 
 use crate::{analysis_store, project_store, AppState};
 use client::{request_gemini, supabase_function_url, AiUsageQuota, RequestFailure};
@@ -85,9 +85,55 @@ pub struct ExplainCodebaseRequest {
     pub supabase_publishable_key: String,
 }
 
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiActivityEvent {
+    pub project_id: String,
+    pub analysis_id: String,
+    pub active: bool,
+    pub kind: &'static str,
+    pub target: Option<String>,
+    pub label: String,
+}
+
+pub(super) fn emit_ai_activity(
+    app: &AppHandle,
+    project_id: &str,
+    analysis_id: &str,
+    active: bool,
+    kind: &'static str,
+    target: Option<&str>,
+    label: impl Into<String>,
+) {
+    let _ = app.emit(
+        "ai://activity",
+        AiActivityEvent {
+            project_id: project_id.to_owned(),
+            analysis_id: analysis_id.to_owned(),
+            active,
+            kind,
+            target: target.map(str::to_owned),
+            label: label.into(),
+        },
+    );
+}
+
 #[tauri::command]
 pub async fn explain_codebase(
+    app: AppHandle,
     state: State<'_, AppState>,
+    request: ExplainCodebaseRequest,
+) -> Result<GeminiExplanation, String> {
+    let project_id = request.project_id.clone();
+    let analysis_id = request.analysis_id.clone();
+    let result = explain_codebase_inner(&app, &state, request).await;
+    emit_ai_activity(&app, &project_id, &analysis_id, false, "done", None, "Done");
+    result
+}
+
+async fn explain_codebase_inner(
+    app: &AppHandle,
+    state: &State<'_, AppState>,
     request: ExplainCodebaseRequest,
 ) -> Result<GeminiExplanation, String> {
     let ExplainCodebaseRequest {
@@ -139,6 +185,20 @@ pub async fn explain_codebase(
             return Err("The selected file is not part of this saved analysis.".to_owned());
         }
     }
+
+    emit_ai_activity(
+        app,
+        &project_id,
+        &analysis_id,
+        true,
+        "graph",
+        selected_folder.as_deref().or(selected_path.as_deref()),
+        match (selected_folder.as_deref(), selected_path.as_deref()) {
+            (_, Some(path)) => format!("Inspecting graph around {path}"),
+            (Some(folder), _) => format!("Inspecting module {folder}/"),
+            _ => "Loading architecture graph".to_owned(),
+        },
+    );
 
     let graph = analysis_store::graph(
         &state.database,
@@ -194,6 +254,17 @@ pub async fn explain_codebase(
             .map(|node| (node.relative_path.clone(), MAX_HUB_EXCERPT_LINES))
             .collect()
     };
+    for (path, _) in &excerpt_targets {
+        emit_ai_activity(
+            app,
+            &project_id,
+            &analysis_id,
+            true,
+            "read",
+            Some(path.as_str()),
+            format!("Reading {path}"),
+        );
+    }
     let source_excerpts = if excerpt_targets.is_empty() {
         Vec::new()
     } else {
@@ -241,6 +312,7 @@ pub async fn explain_codebase(
     let mut last_error = String::new();
     for initial_model in CLIENT_FALLBACK_ATTEMPTS {
         let mut round_ctx = RunContext {
+            app,
             state: state.inner(),
             endpoint: &endpoint,
             publishable_key: &supabase_publishable_key,
@@ -277,6 +349,7 @@ pub async fn explain_codebase(
 }
 
 struct RunContext<'a> {
+    app: &'a AppHandle,
     state: &'a AppState,
     endpoint: &'a reqwest::Url,
     publishable_key: &'a str,
@@ -304,6 +377,19 @@ async fn run_explanation_session(
     for tool_round in 0..=MAX_AGENT_TOOL_ROUNDS {
         let allow_tools =
             tool_round < MAX_AGENT_TOOL_ROUNDS && tool_call_count < MAX_AGENT_TOOL_CALLS;
+        emit_ai_activity(
+            ctx.app,
+            ctx.project_id,
+            ctx.analysis_id,
+            true,
+            "think",
+            pinned_model.as_deref(),
+            if tool_round == 0 {
+                "Synthesizing architecture answer…".to_owned()
+            } else {
+                "Analyzing gathered file evidence…".to_owned()
+            },
+        );
         let response = match request_gemini(
             &ctx.state.http_client,
             ctx.endpoint,
@@ -354,6 +440,7 @@ async fn run_explanation_session(
                 } else {
                     tool_call_count += 1;
                     let mut tool_ctx = AgentToolContext {
+                        app: ctx.app,
                         state: ctx.state,
                         project_id: ctx.project_id,
                         analysis_id: ctx.analysis_id,

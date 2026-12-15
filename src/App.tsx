@@ -13,6 +13,7 @@ import {
   type AnalysisProgressEvent,
 } from '@/lib/analysis';
 import { readErrorMessage } from '@/lib/format';
+import { useAiActivity } from '@/lib/ai-activity';
 import type { MapFocusContext } from '@/lib/gemini';
 import { getAppInfo, isDesktopRuntime } from '@/lib/tauri';
 import { RefreshIcon, TabIcon } from '@/components/architecture-map/Icons';
@@ -56,6 +57,7 @@ export default function App() {
   const [githubConnected, setGithubConnected] = useState(false);
   const [mapFocus, setMapFocus] = useState<MapFocusContext | null>(null);
   const projectRequestIdRef = useRef(0);
+  const aiActivity = useAiActivity(activeProject?.id);
 
   useEffect(() => {
     if (!isDesktopRuntime()) {
@@ -429,6 +431,12 @@ export default function App() {
                   className={`h-3.5 w-3.5 shrink-0 ${current ? 'text-accent' : 'text-muted-foreground group-hover:text-foreground'}`}
                 />
                 <span>{page.label}</span>
+                {page.id === 'ai' && aiActivity.active && (
+                  <span
+                    className="ai-sonar-dot h-1.5 w-1.5 rounded-full bg-accent"
+                    aria-label="AI active"
+                  />
+                )}
               </button>
             );
           })}

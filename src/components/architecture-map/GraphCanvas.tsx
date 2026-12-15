@@ -31,6 +31,7 @@ type GraphCanvasProps = {
   nodes: MapNode[];
   edges: MapEdge[];
   halos: ClusterHalo[];
+  aiFocusNodeIds?: ReadonlySet<string>;
   onNodeClick: (node: MapNode) => void;
   onNodeDoubleClick: (node: MapNode) => void;
   onPaneClick: () => void;
@@ -104,7 +105,7 @@ function hexToRgba(hex: string, alpha: number): string {
 }
 
 export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(function GraphCanvas(
-  { nodes, edges, halos, onNodeClick, onNodeDoubleClick, onPaneClick },
+  { nodes, edges, halos, aiFocusNodeIds, onNodeClick, onNodeDoubleClick, onPaneClick },
   ref,
 ) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -114,6 +115,7 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
   const nodesRef = useRef<MapNode[]>(nodes);
   const edgesRef = useRef<MapEdge[]>(edges);
   const halosRef = useRef<ClusterHalo[]>(halos);
+  const aiFocusNodeIdsRef = useRef<ReadonlySet<string> | undefined>(aiFocusNodeIds);
   const nodeMapRef = useRef<Map<string, MapNode>>(new Map());
   const adjacencyRef = useRef<Map<string, Set<string>>>(new Map());
 
@@ -130,6 +132,9 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
   });
   const lastFrameTimeRef = useRef(0);
   const sizeRef = useRef({ width: 0, height: 0, dpr: 1 });
+  const prefersReducedMotionRef = useRef(
+    typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+  );
   const hoveredIdRef = useRef<string | null>(null);
   const activePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
   const pinchRef = useRef<{ dist: number; midX: number; midY: number } | null>(null);
@@ -202,6 +207,22 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
     }
     scheduleDraw();
   }, [nodes, edges, halos]);
+
+  useEffect(() => {
+    aiFocusNodeIdsRef.current = aiFocusNodeIds;
+    scheduleDraw();
+  }, [aiFocusNodeIds]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const sync = () => {
+      prefersReducedMotionRef.current = mq.matches;
+    };
+    sync();
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  }, []);
 
   const animateCameraToRef = useRef<(target: GraphViewport, duration?: number) => void>(
     () => undefined,
@@ -295,6 +316,13 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
     },
     zoomBy: (factor) => {
       const { width, height } = sizeRef.current;
+      const aiFocusIds = aiFocusNodeIdsRef.current;
+      const hasAiPulse = Boolean(aiFocusIds && aiFocusIds.size > 0);
+      const prefersReducedMotion = prefersReducedMotionRef.current;
+      if (hasAiPulse && !prefersReducedMotion) {
+        scheduleDraw();
+      }
+
       const cam = cameraRef.current;
       const nextZoom = clamp(cam.zoom * factor, MIN_ZOOM, MAX_ZOOM);
       const cx = width / 2;
@@ -348,6 +376,13 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
       // Smooth damped wheel zoom anchored to cursor
       const wt = wheelTargetRef.current;
       if (wt) {
+        const aiFocusIds = aiFocusNodeIdsRef.current;
+        const hasAiPulse = Boolean(aiFocusIds && aiFocusIds.size > 0);
+        const prefersReducedMotion = prefersReducedMotionRef.current;
+        if (hasAiPulse && !prefersReducedMotion) {
+          scheduleDraw();
+        }
+
         const cam = cameraRef.current;
         const alpha = 1 - Math.exp(-dt * 0.022);
         const nextZoom = cam.zoom + (wt.zoom - cam.zoom) * alpha;
@@ -371,6 +406,13 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
       // Smooth time-normalized momentum coast after drag release
       const inertia = inertiaRef.current;
       if (!dragRef.current.active && (Math.abs(inertia.vx) > 0.03 || Math.abs(inertia.vy) > 0.03)) {
+        const aiFocusIds = aiFocusNodeIdsRef.current;
+        const hasAiPulse = Boolean(aiFocusIds && aiFocusIds.size > 0);
+        const prefersReducedMotion = prefersReducedMotionRef.current;
+        if (hasAiPulse && !prefersReducedMotion) {
+          scheduleDraw();
+        }
+
         const cam = cameraRef.current;
         cameraRef.current = {
           ...cam,
@@ -393,6 +435,13 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
       } else {
         lastFrameTimeRef.current = 0;
       }
+    }
+
+    const aiFocusIds = aiFocusNodeIdsRef.current;
+    const hasAiPulse = Boolean(aiFocusIds && aiFocusIds.size > 0);
+    const prefersReducedMotion = prefersReducedMotionRef.current;
+    if (hasAiPulse && !prefersReducedMotion) {
+      scheduleDraw();
     }
 
     const cam = cameraRef.current;
@@ -650,6 +699,30 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
       drawNode(item.node, item.isHovered, item.isHoverNeighbor);
     }
 
+    // 4b. Active AI inspection radar rings (zero overhead when AI is idle)
+    if (aiFocusIds && aiFocusIds.size > 0) {
+      const phase = prefersReducedMotion ? 0.35 : (performance.now() % 1500) / 1500;
+      const ringAlpha = prefersReducedMotion ? 0.5 : (1 - phase) * 0.72;
+      const pulseExpansion = 4 + phase * 18;
+      ctx.globalAlpha = 1;
+      for (const targetId of aiFocusIds) {
+        const targetNode = nodeMap.get(targetId);
+        if (!targetNode) continue;
+        const baseR = targetNode.radius;
+        // Soft aura halo
+        ctx.beginPath();
+        ctx.arc(targetNode.x, targetNode.y, baseR + 5 * invZoom, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(94, 168, 255, 0.18)';
+        ctx.fill();
+        // Expanding radar wave
+        ctx.beginPath();
+        ctx.arc(targetNode.x, targetNode.y, baseR + pulseExpansion * invZoom, 0, Math.PI * 2);
+        ctx.lineWidth = Math.max(1.2, 1.8 * invZoom);
+        ctx.strokeStyle = `rgba(94, 168, 255, ${ringAlpha.toFixed(3)})`;
+        ctx.stroke();
+      }
+    }
+
     ctx.restore();
     ctx.globalAlpha = 1;
 
@@ -798,6 +871,13 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
 
   // Hit-test world coordinates against nodes (reverse priority so top/selected nodes win)
   const hitTestNode = (screenX: number, screenY: number): MapNode | null => {
+    const aiFocusIds = aiFocusNodeIdsRef.current;
+    const hasAiPulse = Boolean(aiFocusIds && aiFocusIds.size > 0);
+    const prefersReducedMotion = prefersReducedMotionRef.current;
+    if (hasAiPulse && !prefersReducedMotion) {
+      scheduleDraw();
+    }
+
     const cam = cameraRef.current;
     const wx = (screenX - cam.x) / cam.zoom;
     const wy = (screenY - cam.y) / cam.zoom;
@@ -862,6 +942,13 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
       const rect = canvas.getBoundingClientRect();
       const mx = event.clientX - rect.left;
       const my = event.clientY - rect.top;
+      const aiFocusIds = aiFocusNodeIdsRef.current;
+      const hasAiPulse = Boolean(aiFocusIds && aiFocusIds.size > 0);
+      const prefersReducedMotion = prefersReducedMotionRef.current;
+      if (hasAiPulse && !prefersReducedMotion) {
+        scheduleDraw();
+      }
+
       const cam = cameraRef.current;
 
       // Normalize mouse wheel vs trackpad pinch/scroll and glide smoothly into target zoom
@@ -940,6 +1027,13 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
         const midX = (pts[0].x + pts[1].x) * 0.5;
         const midY = (pts[0].y + pts[1].y) * 0.5;
         const prev = pinchRef.current;
+
+        const aiFocusIds = aiFocusNodeIdsRef.current;
+        const hasAiPulse = Boolean(aiFocusIds && aiFocusIds.size > 0);
+        const prefersReducedMotion = prefersReducedMotionRef.current;
+        if (hasAiPulse && !prefersReducedMotion) {
+          scheduleDraw();
+        }
 
         const cam = cameraRef.current;
         const scaleFactor = dist / prev.dist;
@@ -1101,6 +1195,13 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
           aria-label="Zoom in"
           onClick={() => {
             const { width, height } = sizeRef.current;
+            const aiFocusIds = aiFocusNodeIdsRef.current;
+            const hasAiPulse = Boolean(aiFocusIds && aiFocusIds.size > 0);
+            const prefersReducedMotion = prefersReducedMotionRef.current;
+            if (hasAiPulse && !prefersReducedMotion) {
+              scheduleDraw();
+            }
+
             const cam = cameraRef.current;
             const nextZoom = clamp(cam.zoom * 1.35, MIN_ZOOM, MAX_ZOOM);
             const cx = width / 2;
@@ -1122,6 +1223,13 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
           aria-label="Zoom out"
           onClick={() => {
             const { width, height } = sizeRef.current;
+            const aiFocusIds = aiFocusNodeIdsRef.current;
+            const hasAiPulse = Boolean(aiFocusIds && aiFocusIds.size > 0);
+            const prefersReducedMotion = prefersReducedMotionRef.current;
+            if (hasAiPulse && !prefersReducedMotion) {
+              scheduleDraw();
+            }
+
             const cam = cameraRef.current;
             const nextZoom = clamp(cam.zoom / 1.35, MIN_ZOOM, MAX_ZOOM);
             const cx = width / 2;
