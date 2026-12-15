@@ -7,6 +7,7 @@
     "dialog:allow-open",
     "core:event:allow-listen",
     "core:event:allow-unlisten",
+    "core:window:allow-set-title",
     "deep-link:default",
     {
       "identifier": "opener:allow-open-url",

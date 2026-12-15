@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { addProject, listProjects, openProject, removeProject, type Project } from '@/lib/projects';
 import {
@@ -242,6 +243,25 @@ export default function App() {
   const isAiPage = activePage === 'ai';
   const isFullHeightPage = isMapPage || isAiPage;
   const isScanningActiveProject = Boolean(activeProject && analysisProjectId === activeProject.id);
+
+  useEffect(() => {
+    const pageLabel = workspacePages.find((page) => page.id === activePage)?.label ?? 'Projects';
+    const focusName = mapFocus?.selectedPath
+      ? (mapFocus.selectedPath.split('/').at(-1) ?? mapFocus.selectedPath)
+      : mapFocus?.selectedFolder
+        ? `${mapFocus.selectedFolder.split('/').at(-1) ?? mapFocus.selectedFolder}/`
+        : null;
+    const nextTitle = activeProject
+      ? `${activeProject.displayName} - ASTRYX - ${focusName ?? pageLabel}`
+      : 'ASTRYX';
+
+    document.title = nextTitle;
+    if (isDesktopRuntime()) {
+      void getCurrentWindow()
+        .setTitle(nextTitle)
+        .catch(() => undefined);
+    }
+  }, [activePage, activeProject, mapFocus]);
 
   return (
     <main
