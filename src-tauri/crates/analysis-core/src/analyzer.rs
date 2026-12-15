@@ -308,8 +308,7 @@ fn analyze_parallel<F>(
                 let mut parsers = ParserCache::new(options.parse_timeout_micros);
                 let mut read_buf = Vec::new();
                 loop {
-                    if stop_workers.load(Ordering::Relaxed)
-                        || cancellation.load(Ordering::Relaxed)
+                    if stop_workers.load(Ordering::Relaxed) || cancellation.load(Ordering::Relaxed)
                     {
                         break;
                     }
@@ -447,7 +446,10 @@ impl ParserCache {
                 tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
             ),
             ParserFlavor::Tsx => (&mut self.tsx, tree_sitter_typescript::LANGUAGE_TSX.into()),
-            ParserFlavor::JavaScript => (&mut self.javascript, tree_sitter_javascript::LANGUAGE.into()),
+            ParserFlavor::JavaScript => (
+                &mut self.javascript,
+                tree_sitter_javascript::LANGUAGE.into(),
+            ),
         };
         if slot.is_none() {
             let mut parser = Parser::new();

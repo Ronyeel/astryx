@@ -18,7 +18,9 @@ use tauri::State;
 use crate::{analysis_store, project_store, AppState};
 use client::{request_gemini, supabase_function_url, RequestFailure};
 use context::{extract_candidate_and_calls, make_context, make_prompt, parse_draft, user_message};
-use tools::{is_scanned_file, read_source_excerpt, run_agent_tool, validate_relative_path, AgentToolContext};
+use tools::{
+    is_scanned_file, read_source_excerpt, run_agent_tool, validate_relative_path, AgentToolContext,
+};
 
 const MAX_QUESTION_CHARS: usize = 1_000;
 const MAX_HUB_EXCERPT_LINES: usize = 45;
@@ -32,8 +34,11 @@ const MAX_AGENT_TOOL_CALLS: usize = 4;
 
 // None lets the Edge Function pick the first healthy model from its full free-tier pool;
 // explicit models serve as secondary client-side fallbacks on transient failures.
-const CLIENT_FALLBACK_ATTEMPTS: [Option<&str>; 3] =
-    [None, Some("gemini-3.6-flash"), Some("gemini-3.5-flash-lite")];
+const CLIENT_FALLBACK_ATTEMPTS: [Option<&str>; 3] = [
+    None,
+    Some("gemini-3.6-flash"),
+    Some("gemini-3.5-flash-lite"),
+];
 
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]

@@ -205,10 +205,7 @@ fn tokenize_line(
             let step = if bytes[index].is_ascii() {
                 1
             } else {
-                line[index..]
-                    .chars()
-                    .next()
-                    .map_or(1, char::len_utf8)
+                line[index..].chars().next().map_or(1, char::len_utf8)
             };
             index += step;
             continue;
@@ -228,7 +225,10 @@ fn tokenize_line(
                 end += 1;
             }
             let ident = &line[index..end];
-            let next_non_ws = bytes[end..].iter().copied().find(|ch| !ch.is_ascii_whitespace());
+            let next_non_ws = bytes[end..]
+                .iter()
+                .copied()
+                .find(|ch| !ch.is_ascii_whitespace());
             let kind = classify_identifier(ident, next_non_ws, previous_word);
             push_token(&mut tokens, kind, ident);
             previous_word = ident;
@@ -237,7 +237,11 @@ fn tokenize_line(
         }
 
         if let Some(op_len) = match_operator(&bytes[index..]) {
-            push_token(&mut tokens, TokenKind::Operator, &line[index..index + op_len]);
+            push_token(
+                &mut tokens,
+                TokenKind::Operator,
+                &line[index..index + op_len],
+            );
             index += op_len;
             previous_word = "";
             continue;
@@ -246,12 +250,13 @@ fn tokenize_line(
         let char_len = if b.is_ascii() {
             1
         } else {
-            line[index..]
-                .chars()
-                .next()
-                .map_or(1, char::len_utf8)
+            line[index..].chars().next().map_or(1, char::len_utf8)
         };
-        push_token(&mut tokens, TokenKind::Plain, &line[index..index + char_len]);
+        push_token(
+            &mut tokens,
+            TokenKind::Plain,
+            &line[index..index + char_len],
+        );
         if !b.is_ascii_whitespace() {
             previous_word = "";
         }
@@ -288,7 +293,9 @@ fn is_ident_continue(b: u8) -> bool {
 fn scan_number(bytes: &[u8], start: usize) -> usize {
     let len = bytes.len();
     let mut end = start + 1;
-    if bytes[start] == b'0' && end < len && matches!(bytes[end], b'x' | b'X' | b'o' | b'O' | b'b' | b'B')
+    if bytes[start] == b'0'
+        && end < len
+        && matches!(bytes[end], b'x' | b'X' | b'o' | b'O' | b'b' | b'B')
     {
         let radix_start = end + 1;
         let mut cur = radix_start;
@@ -483,7 +490,10 @@ mod tests {
         assert!(!page2.has_more);
         assert_eq!(page2.lines.len(), 2);
         assert!(page2.lines[0].is_import_or_export);
-        assert_eq!(page2.lines[0].tokens[0], (TokenKind::Keyword as u8, "export".to_owned()));
+        assert_eq!(
+            page2.lines[0].tokens[0],
+            (TokenKind::Keyword as u8, "export".to_owned())
+        );
         assert!(page2.lines[0]
             .tokens
             .iter()

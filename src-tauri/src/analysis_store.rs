@@ -613,9 +613,8 @@ pub async fn top_symbols_for_files(
     for path in paths {
         separated.push_bind(*path);
     }
-    separated.push_unseparated(
-        ") ORDER BY exported DESC, relative_path ASC, start_line ASC LIMIT ",
-    );
+    separated
+        .push_unseparated(") ORDER BY exported DESC, relative_path ASC, start_line ASC LIMIT ");
     query.push_bind(to_i64(limit));
     query
         .build_query_as::<AnalysisSymbolItem>()
@@ -942,11 +941,9 @@ mod tests {
             ],
             ..Default::default()
         };
-        report.dependencies.circular_groups = vec![
-            analysis_core::dependency::CircularDependency {
-                files: cycle_files.clone(),
-            },
-        ];
+        report.dependencies.circular_groups = vec![analysis_core::dependency::CircularDependency {
+            files: cycle_files.clone(),
+        }];
         report.dependencies.stats.circular_dependency_groups = 1;
 
         let saved = save(&pool, "project-1", "0.1.0", &report)

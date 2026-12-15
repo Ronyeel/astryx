@@ -117,12 +117,9 @@ pub(super) async fn request_gemini(
         RequestFailure::Retryable("The AI service returned an unreadable response.".to_owned())
     })?;
     Ok(GeminiRunResponse {
-        gemini: response
-            .get("gemini")
-            .cloned()
-            .ok_or_else(|| {
-                RequestFailure::Retryable("The AI service returned an invalid response.".to_owned())
-            })?,
+        gemini: response.get("gemini").cloned().ok_or_else(|| {
+            RequestFailure::Retryable("The AI service returned an invalid response.".to_owned())
+        })?,
         run_id: response
             .get("runId")
             .and_then(Value::as_str)

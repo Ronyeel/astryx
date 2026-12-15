@@ -31,7 +31,10 @@ pub(super) struct AgentToolContext<'a> {
     pub valid_citations: &'a mut HashSet<(String, usize)>,
 }
 
-pub(super) fn read_source_excerpt(root: &str, relative_path: &str) -> Result<SourceExcerpt, String> {
+pub(super) fn read_source_excerpt(
+    root: &str,
+    relative_path: &str,
+) -> Result<SourceExcerpt, String> {
     read_source_excerpt_limited(root, relative_path, MAX_SOURCE_CONTEXT_BYTES)
 }
 

@@ -446,11 +446,21 @@ fn extract_go(relative_path: &str, source: &str) -> (Vec<Symbol>, Vec<ImportRefe
 }
 
 fn extract_java(relative_path: &str, source: &str) -> (Vec<Symbol>, Vec<ImportReference>) {
-    extract_oop_c_family(relative_path, source, "import ", &["class ", "interface ", "enum ", "record "])
+    extract_oop_c_family(
+        relative_path,
+        source,
+        "import ",
+        &["class ", "interface ", "enum ", "record "],
+    )
 }
 
 fn extract_csharp(relative_path: &str, source: &str) -> (Vec<Symbol>, Vec<ImportReference>) {
-    extract_oop_c_family(relative_path, source, "using ", &["class ", "interface ", "struct ", "record ", "enum "])
+    extract_oop_c_family(
+        relative_path,
+        source,
+        "using ",
+        &["class ", "interface ", "struct ", "record ", "enum "],
+    )
 }
 
 fn extract_oop_c_family(
@@ -606,7 +616,14 @@ fn extract_php(relative_path: &str, source: &str) -> (Vec<Symbol>, Vec<ImportRef
         }
 
         if let Some(rest) = trimmed.strip_prefix("use ") {
-            let spec = rest.split(';').next().unwrap_or("").split(" as ").next().unwrap_or("").trim();
+            let spec = rest
+                .split(';')
+                .next()
+                .unwrap_or("")
+                .split(" as ")
+                .next()
+                .unwrap_or("")
+                .trim();
             if !spec.is_empty() && !spec.contains('(') {
                 imports.push(ImportReference {
                     source: spec.to_owned(),

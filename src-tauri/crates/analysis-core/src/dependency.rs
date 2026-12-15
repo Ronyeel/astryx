@@ -124,7 +124,9 @@ fn analyze_dependencies_with_aliases(
     let mut report = DependencyReport::default();
     report.stats.imports_processed = imports.len();
     report.stats.truncated = imports_truncated;
-    report.imports.reserve(imports.len().min(MAX_IMPORT_RECORDS));
+    report
+        .imports
+        .reserve(imports.len().min(MAX_IMPORT_RECORDS));
 
     let mut base_buf = String::with_capacity(128);
     let mut candidate_buf = String::with_capacity(128);
@@ -206,9 +208,11 @@ fn analyze_dependencies_with_aliases(
             _ => {
                 report.stats.external_imports += 1;
                 if report.imports.len() < MAX_IMPORT_RECORDS {
-                    report
-                        .imports
-                        .push(analyzed_import(reference, ImportResolution::External, None));
+                    report.imports.push(analyzed_import(
+                        reference,
+                        ImportResolution::External,
+                        None,
+                    ));
                 }
             }
         }
@@ -404,7 +408,10 @@ fn resolve_non_js_import<'a>(
                 (ImportResolution::External, None)
             }
         }
-        SourceLanguage::Go | SourceLanguage::Java | SourceLanguage::CSharp | SourceLanguage::Php => {
+        SourceLanguage::Go
+        | SourceLanguage::Java
+        | SourceLanguage::CSharp
+        | SourceLanguage::Php => {
             resolve_suffix_or_relative(importer, source, language, known_paths, base_buf)
         }
         SourceLanguage::TypeScript | SourceLanguage::JavaScript => {
@@ -446,25 +453,25 @@ fn resolve_rust_import<'a>(
         return (ImportResolution::Unresolved, None);
     }
 
-    let (base_dir, segments): (String, Vec<&str>) = if let Some(rest) = source.strip_prefix("crate::")
-    {
-        let crate_src = importer
-            .find("/src/")
-            .map(|idx| &importer[..idx + 4])
-            .or_else(|| importer.starts_with("src/").then_some("src"))
-            .unwrap_or(importer_dir);
-        (crate_src.to_owned(), rest.split("::").collect())
-    } else if let Some(rest) = source.strip_prefix("super::") {
-        let parent = Path::new(importer_dir)
-            .parent()
-            .and_then(Path::to_str)
-            .unwrap_or("");
-        (parent.to_owned(), rest.split("::").collect())
-    } else if let Some(rest) = source.strip_prefix("self::") {
-        (importer_dir.to_owned(), rest.split("::").collect())
-    } else {
-        return (ImportResolution::External, None);
-    };
+    let (base_dir, segments): (String, Vec<&str>) =
+        if let Some(rest) = source.strip_prefix("crate::") {
+            let crate_src = importer
+                .find("/src/")
+                .map(|idx| &importer[..idx + 4])
+                .or_else(|| importer.starts_with("src/").then_some("src"))
+                .unwrap_or(importer_dir);
+            (crate_src.to_owned(), rest.split("::").collect())
+        } else if let Some(rest) = source.strip_prefix("super::") {
+            let parent = Path::new(importer_dir)
+                .parent()
+                .and_then(Path::to_str)
+                .unwrap_or("");
+            (parent.to_owned(), rest.split("::").collect())
+        } else if let Some(rest) = source.strip_prefix("self::") {
+            (importer_dir.to_owned(), rest.split("::").collect())
+        } else {
+            return (ImportResolution::External, None);
+        };
 
     // Walk from longest path prefix down to first segment (since last segments are often symbols).
     for len in (1..=segments.len()).rev() {
@@ -504,7 +511,9 @@ fn resolve_python_import<'a>(
     let module_path = rest.replace('.', "/");
 
     if leading_dots > 0 {
-        let mut dir = Path::new(importer).parent().unwrap_or_else(|| Path::new(""));
+        let mut dir = Path::new(importer)
+            .parent()
+            .unwrap_or_else(|| Path::new(""));
         for _ in 1..leading_dots {
             dir = dir.parent().unwrap_or_else(|| Path::new(""));
         }
@@ -574,8 +583,7 @@ fn resolve_suffix_or_relative<'a>(
         for &path in known_paths {
             if path != importer
                 && path.ends_with(".go")
-                && (path.contains(&dir_hint)
-                    || path.starts_with(dir_hint.trim_start_matches('/')))
+                && (path.contains(&dir_hint) || path.starts_with(dir_hint.trim_start_matches('/')))
             {
                 return (ImportResolution::Internal, Some(path));
             }

@@ -280,7 +280,9 @@ pub async fn get_analysis_source(
     let root = project.canonical_path;
     let path_for_read = relative_path.clone();
     let start_line = start_line.unwrap_or(1).max(1);
-    let line_limit = line_limit.unwrap_or(DEFAULT_SOURCE_LINE_LIMIT).clamp(1, 2_000);
+    let line_limit = line_limit
+        .unwrap_or(DEFAULT_SOURCE_LINE_LIMIT)
+        .clamp(1, 2_000);
     let window = tauri::async_runtime::spawn_blocking(move || {
         let (content, _) =
             read_project_file_limited(&root, &path_for_read, INSPECTOR_SOURCE_LIMIT, true)
@@ -291,7 +293,9 @@ pub async fn get_analysis_source(
                     ProjectReadError::TooLarge => CommandError::source_too_large(),
                     ProjectReadError::InvalidUtf8 => CommandError::source_read_failed(),
                 })?;
-        Ok(highlighter::highlight_window(&content, start_line, line_limit))
+        Ok(highlighter::highlight_window(
+            &content, start_line, line_limit,
+        ))
     })
     .await
     .map_err(|_| CommandError::source_read_failed())??;
