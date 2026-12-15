@@ -60,6 +60,7 @@ name = "astryx-desktop"
 version = "0.1.0"
 dependencies = [
  "analysis-core",
+ "flate2",
  "reqwest 0.12.28",
  "serde",
  "serde_json",

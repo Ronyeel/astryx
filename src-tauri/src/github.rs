@@ -1,20 +1,24 @@
-//! Hardened GitHub repository listing and shallow-clone import backend.
+//! Hardened, pure-Rust GitHub repository listing and tarball import backend.
 //!
-//! Security invariants:
-//! - Only `https://github.com/<owner>/<repo>` targets are accepted (no `file://`,
-//!   `ssh://`, `ext::`, embedded credentials, or custom hosts).
-//! - `owner` and `repo` segments reject path traversal, whitespace, and leading
-//!   `-` characters to prevent argument injection.
-//! - `git` is invoked directly without a shell, with `core.hooksPath=/dev/null`,
-//!   `core.symlinks=false`, `protocol.file.allow=never`, and `GIT_ALLOW_PROTOCOL=https`.
-//! - OAuth tokens are passed solely via transient per-invocation HTTP headers,
-//!   never persisted into `.git/config`, and scrubbed from any error output.
+//! Security & portability invariants:
+//! - Zero external `git` binary dependency — downloads snapshots directly from
+//!   GitHub's HTTPS tarball API (`api.github.com/repos/{owner}/{repo}/tarball`),
+//!   using the exact same `Authorization: Bearer <token>` flow that lists private
+//!   repositories and working identically on desktop and mobile targets.
+//! - Only `https://github.com/<owner>/<repo>` targets are accepted (no `http://`,
+//!   `file://`, `ssh://`, embedded credentials, or custom hosts).
+//! - Tarball extraction rejects symlinks, hardlinks, device nodes, absolute paths,
+//!   and `..` traversal components, and enforces strict archive size & file-count
+//!   limits against decompression bombs.
+//! - OAuth tokens stay strictly in memory and are never written to disk or logs.
 
 use std::{
-    path::{Path, PathBuf},
-    process::Command,
+    fs::{self, File},
+    io::{Cursor, Read, Write},
+    path::{Component, Path, PathBuf},
 };
 
+use flate2::read::GzDecoder;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, State};
 
@@ -24,6 +28,9 @@ const GITHUB_API_REPOS_URL: &str =
     "https://api.github.com/user/repos?per_page=100&sort=updated&affiliation=owner,collaborator,organization_member";
 const MAX_TOKEN_LEN: usize = 512;
 const MAX_SEGMENT_LEN: usize = 100;
+const MAX_TARBALL_BYTES: usize = 128 * 1024 * 1024;
+const MAX_EXTRACTED_BYTES: u64 = 256 * 1024 * 1024;
+const MAX_EXTRACTED_FILES: usize = 25_000;
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -133,44 +140,94 @@ pub async fn import_github_repo(
         .transpose()?
         .map(str::to_owned);
 
+    let tarball_url = format!("https://api.github.com/repos/{owner}/{repo}/tarball");
+    let mut http_req = state
+        .http_client
+        .get(&tarball_url)
+        .header("Accept", "application/vnd.github+json")
+        .header("X-GitHub-Api-Version", "2022-11-28")
+        .header("User-Agent", "ASTRYX-Desktop");
+    if let Some(tok) = token.as_deref() {
+        http_req = http_req.bearer_auth(tok);
+    }
+
+    let mut response = http_req
+        .send()
+        .await
+        .map_err(|_| "Could not download repository from GitHub.".to_owned())?;
+
+    if response.status() == reqwest::StatusCode::UNAUTHORIZED {
+        return Err("GitHub authorization expired. Reconnect your GitHub account.".to_owned());
+    }
+    if response.status() == reqwest::StatusCode::FORBIDDEN
+        || response.status() == reqwest::StatusCode::NOT_FOUND
+    {
+        return Err(
+            "Repository not found or requires GitHub sign-in with private repo access.".to_owned(),
+        );
+    }
+    if !response.status().is_success() {
+        return Err(format!(
+            "GitHub returned HTTP {} while downloading the repository.",
+            response.status().as_u16()
+        ));
+    }
+
+    if let Some(len) = response.content_length() {
+        if len as usize > MAX_TARBALL_BYTES {
+            return Err("Repository archive exceeds the 128 MB import limit.".to_owned());
+        }
+    }
+
+    let mut archive_bytes = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| "Connection interrupted while downloading repository.".to_owned())?
+    {
+        if archive_bytes.len().saturating_add(chunk.len()) > MAX_TARBALL_BYTES {
+            return Err("Repository archive exceeds the 128 MB import limit.".to_owned());
+        }
+        archive_bytes.extend_from_slice(&chunk);
+    }
+
     let data_dir = app
         .path()
         .app_local_data_dir()
         .map_err(|_| "Could not locate local application storage.".to_owned())?;
     let repos_root = data_dir.join("github");
-    let clone_dir = repos_root.join(&owner).join(&repo);
+    let final_dir = repos_root.join(&owner).join(&repo);
 
     let owner_clone = owner.clone();
     let repo_clone = repo.clone();
-
     tauri::async_runtime::spawn_blocking(move || {
-        sync_github_repo(&repos_root, &owner_clone, &repo_clone, token.as_deref())
+        extract_tarball_safely(&repos_root, &owner_clone, &repo_clone, archive_bytes)
     })
     .await
-    .map_err(|_| "GitHub import task failed unexpectedly.".to_owned())??;
+    .map_err(|_| "Repository extraction failed unexpectedly.".to_owned())??;
 
-    let path_str = clone_dir
+    let path_str = final_dir
         .to_str()
-        .ok_or_else(|| "Cloned repository path is not valid UTF-8.".to_owned())?;
+        .ok_or_else(|| "Imported repository path is not valid UTF-8.".to_owned())?;
     project_store::add(&state.database, path_str.to_owned())
         .await
         .map_err(|error| error.message.to_owned())
 }
 
-fn sync_github_repo(
+fn extract_tarball_safely(
     repos_root: &Path,
     owner: &str,
     repo: &str,
-    access_token: Option<&str>,
+    archive_bytes: Vec<u8>,
 ) -> Result<(), String> {
-    std::fs::create_dir_all(repos_root)
+    fs::create_dir_all(repos_root)
         .map_err(|_| "Could not prepare local GitHub cache directory.".to_owned())?;
     let canonical_root = repos_root
         .canonicalize()
         .map_err(|_| "Could not validate local GitHub cache directory.".to_owned())?;
 
     let owner_dir = canonical_root.join(owner);
-    std::fs::create_dir_all(&owner_dir)
+    fs::create_dir_all(&owner_dir)
         .map_err(|_| "Could not prepare repository folder.".to_owned())?;
     let canonical_owner = owner_dir
         .canonicalize()
@@ -179,140 +236,238 @@ fn sync_github_repo(
         return Err("Invalid repository destination path.".to_owned());
     }
 
-    let safe_target: PathBuf = canonical_owner.join(repo);
-    let remote_url = format!("https://github.com/{owner}/{repo}.git");
+    let staging_dir = canonical_owner.join(format!(".{repo}.staging"));
+    let target_dir = canonical_owner.join(repo);
+    if staging_dir.exists() {
+        let _ = fs::remove_dir_all(&staging_dir);
+    }
+    fs::create_dir_all(&staging_dir)
+        .map_err(|_| "Could not create repository staging directory.".to_owned())?;
 
-    if safe_target.join(".git").is_dir() {
-        run_hardened_git(
-            Some(&safe_target),
-            access_token,
-            &["fetch", "--depth", "1", "origin"],
-        )?;
-        run_hardened_git(Some(&safe_target), None, &["reset", "--hard", "FETCH_HEAD"])?;
-    } else {
-        if safe_target.exists() {
-            let _ = std::fs::remove_dir_all(&safe_target);
-        }
-        let target_str = safe_target
-            .to_str()
-            .ok_or_else(|| "Repository destination path is not valid UTF-8.".to_owned())?;
-        run_hardened_git(
-            None,
-            access_token,
-            &["clone", "--depth", "1", "--", &remote_url, target_str],
-        )?;
+    let decoder = GzDecoder::new(Cursor::new(archive_bytes));
+    let extract_result = extract_tar_stream(decoder, &staging_dir);
+    if let Err(error) = extract_result {
+        let _ = fs::remove_dir_all(&staging_dir);
+        return Err(error);
     }
 
-    // Verify the final cloned directory stays inside our sandboxed cache root.
-    let canonical_target = safe_target
-        .canonicalize()
-        .map_err(|_| "Cloned repository could not be verified.".to_owned())?;
-    if !canonical_target.starts_with(&canonical_root) {
-        let _ = std::fs::remove_dir_all(&safe_target);
-        return Err("Cloned repository escaped the allowed cache directory.".to_owned());
+    if target_dir.exists() {
+        fs::remove_dir_all(&target_dir)
+            .map_err(|_| "Could not replace previous repository snapshot.".to_owned())?;
+    }
+    fs::rename(&staging_dir, &target_dir)
+        .map_err(|_| "Could not finalize imported repository.".to_owned())?;
+
+    Ok(())
+}
+
+/// Hardened POSIX/USTAR/PAX tar reader: extracts only regular files, strips the
+/// top-level GitHub archive prefix, rejects path traversal & symlinks, and caps
+/// total extracted bytes and file count.
+fn extract_tar_stream<R: Read>(mut reader: R, dest_root: &Path) -> Result<(), String> {
+    let mut header = [0u8; 512];
+    let mut total_bytes = 0u64;
+    let mut total_files = 0usize;
+    let mut pending_long_path: Option<String> = None;
+
+    loop {
+        if !read_exact_or_eof(&mut reader, &mut header)? {
+            break;
+        }
+        if header.iter().all(|&b| b == 0) {
+            break;
+        }
+
+        let size = parse_tar_size(&header[124..136])
+            .ok_or_else(|| "Corrupt repository archive header.".to_owned())?;
+        let typeflag = header[156];
+        let padded_skip = (512 - (size % 512)) % 512;
+
+        // Handle GNU LongName ('L') and PAX extended header ('x') for paths > 100 chars.
+        if typeflag == b'L' {
+            let mut name_buf = vec![0u8; usize::try_from(size.min(8192)).unwrap_or(0)];
+            reader
+                .read_exact(&mut name_buf)
+                .map_err(|_| "Failed reading archive entry name.".to_owned())?;
+            if size > name_buf.len() as u64 {
+                discard_exact(&mut reader, size - name_buf.len() as u64)?;
+            }
+            discard_exact(&mut reader, padded_skip)?;
+            let name = String::from_utf8_lossy(&name_buf)
+                .trim_end_matches('\0')
+                .to_owned();
+            pending_long_path = Some(name);
+            continue;
+        }
+
+        if typeflag == b'x' {
+            let mut pax_buf = vec![0u8; usize::try_from(size.min(16_384)).unwrap_or(0)];
+            reader
+                .read_exact(&mut pax_buf)
+                .map_err(|_| "Failed reading archive metadata.".to_owned())?;
+            if size > pax_buf.len() as u64 {
+                discard_exact(&mut reader, size - pax_buf.len() as u64)?;
+            }
+            discard_exact(&mut reader, padded_skip)?;
+            if let Some(path) = parse_pax_path(&String::from_utf8_lossy(&pax_buf)) {
+                pending_long_path = Some(path);
+            }
+            continue;
+        }
+
+        let raw_path = pending_long_path.take().unwrap_or_else(|| {
+            let name = read_cstr(&header[0..100]);
+            let prefix = read_cstr(&header[345..500]);
+            if prefix.is_empty() {
+                name
+            } else {
+                format!("{prefix}/{name}")
+            }
+        });
+
+        // Only extract regular files ('0' or '\0'); skip directories, symlinks, hardlinks, etc.
+        let is_regular_file = typeflag == b'0' || typeflag == 0;
+        let safe_rel = if is_regular_file {
+            strip_top_component_safely(&raw_path)
+        } else {
+            None
+        };
+
+        let Some(rel_path) = safe_rel else {
+            discard_exact(&mut reader, size + padded_skip)?;
+            continue;
+        };
+
+        total_files += 1;
+        if total_files > MAX_EXTRACTED_FILES {
+            return Err("Repository exceeds the 25,000 file import limit.".to_owned());
+        }
+        total_bytes = total_bytes.saturating_add(size);
+        if total_bytes > MAX_EXTRACTED_BYTES {
+            return Err("Repository exceeds the 256 MB extracted size limit.".to_owned());
+        }
+
+        let target = dest_root.join(&rel_path);
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|_| "Could not create extracted directory.".to_owned())?;
+        }
+        let mut out =
+            File::create(&target).map_err(|_| "Could not write extracted file.".to_owned())?;
+        copy_exact(&mut reader, &mut out, size)?;
+        discard_exact(&mut reader, padded_skip)?;
+    }
+
+    Ok(())
+}
+
+fn read_cstr(bytes: &[u8]) -> String {
+    let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
+    String::from_utf8_lossy(&bytes[..end]).into_owned()
+}
+
+fn parse_tar_size(field: &[u8]) -> Option<u64> {
+    if field.first() == Some(&0x80) {
+        // GNU base-256 binary size encoding
+        let mut value = 0u64;
+        for &b in &field[1..] {
+            value = value.checked_shl(8)?.checked_add(u64::from(b))?;
+        }
+        return Some(value);
+    }
+    let text = std::str::from_utf8(field)
+        .ok()?
+        .trim_matches(|c: char| c == '\0' || c.is_ascii_whitespace());
+    if text.is_empty() {
+        return Some(0);
+    }
+    u64::from_str_radix(text, 8).ok()
+}
+
+fn parse_pax_path(pax: &str) -> Option<String> {
+    for line in pax.lines() {
+        if let Some((_, rest)) = line.split_once(' ') {
+            if let Some(path) = rest.strip_prefix("path=") {
+                return Some(path.to_owned());
+            }
+        }
+    }
+    None
+}
+
+fn strip_top_component_safely(raw: &str) -> Option<PathBuf> {
+    let mut parts = Vec::new();
+    let mut skipped_root = false;
+    for component in Path::new(raw).components() {
+        match component {
+            Component::Normal(seg) => {
+                if !skipped_root {
+                    skipped_root = true;
+                    continue;
+                }
+                parts.push(seg);
+            }
+            Component::CurDir => {}
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => return None,
+        }
+    }
+    if parts.is_empty() {
+        return None;
+    }
+    let mut rel = PathBuf::new();
+    for seg in parts {
+        rel.push(seg);
+    }
+    Some(rel)
+}
+
+fn read_exact_or_eof<R: Read>(reader: &mut R, buf: &mut [u8]) -> Result<bool, String> {
+    let mut offset = 0;
+    while offset < buf.len() {
+        match reader.read(&mut buf[offset..]) {
+            Ok(0) => {
+                if offset == 0 {
+                    return Ok(false);
+                }
+                return Err("Unexpected end of repository archive.".to_owned());
+            }
+            Ok(n) => offset += n,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => return Err("Failed reading repository archive.".to_owned()),
+        }
+    }
+    Ok(true)
+}
+
+fn copy_exact<R: Read, W: Write>(
+    reader: &mut R,
+    writer: &mut W,
+    mut remaining: u64,
+) -> Result<(), String> {
+    let mut buf = [0u8; 8192];
+    while remaining > 0 {
+        let to_read = usize::try_from(remaining.min(buf.len() as u64)).unwrap_or(buf.len());
+        reader
+            .read_exact(&mut buf[..to_read])
+            .map_err(|_| "Unexpected end of repository archive.".to_owned())?;
+        writer
+            .write_all(&buf[..to_read])
+            .map_err(|_| "Failed writing extracted file.".to_owned())?;
+        remaining -= to_read as u64;
     }
     Ok(())
 }
 
-fn run_hardened_git(
-    cwd: Option<&Path>,
-    access_token: Option<&str>,
-    args: &[&str],
-) -> Result<(), String> {
-    let mut cmd = Command::new("git");
-    cmd.env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_ALLOW_PROTOCOL", "https")
-        .args([
-            "-c",
-            "core.symlinks=false",
-            "-c",
-            "core.hooksPath=/dev/null",
-            "-c",
-            "protocol.file.allow=never",
-            "-c",
-            "protocol.ext.allow=never",
-            "-c",
-            "credential.helper=",
-        ]);
-
-    let basic_header = access_token.map(|token| {
-        let encoded = encode_base64(format!("x-access-token:{token}").as_bytes());
-        (
-            encoded.clone(),
-            format!("http.https://github.com/.extraheader=Authorization: Basic {encoded}"),
-        )
-    });
-    if let Some((_, header_arg)) = &basic_header {
-        cmd.arg("-c").arg(header_arg);
+fn discard_exact<R: Read>(reader: &mut R, mut remaining: u64) -> Result<(), String> {
+    let mut buf = [0u8; 8192];
+    while remaining > 0 {
+        let to_read = usize::try_from(remaining.min(buf.len() as u64)).unwrap_or(buf.len());
+        reader
+            .read_exact(&mut buf[..to_read])
+            .map_err(|_| "Unexpected end of repository archive.".to_owned())?;
+        remaining -= to_read as u64;
     }
-
-    cmd.args(args);
-    if let Some(dir) = cwd {
-        cmd.current_dir(dir);
-    }
-
-    let output = cmd.output().map_err(|error| {
-        if error.kind() == std::io::ErrorKind::NotFound {
-            "Git is not installed on this machine. Install Git to import GitHub repositories."
-                .to_owned()
-        } else {
-            "Could not launch Git to import the repository.".to_owned()
-        }
-    })?;
-
-    if output.status.success() {
-        return Ok(());
-    }
-
-    let raw_stderr = String::from_utf8_lossy(&output.stderr);
-    let mut sanitized = scrub_token(&raw_stderr, access_token);
-    if let Some((encoded, _)) = &basic_header {
-        sanitized = scrub_token(&sanitized, Some(encoded.as_str()));
-    }
-    if sanitized.contains("Authentication failed")
-        || sanitized.contains("could not read Username")
-        || sanitized.contains("Repository not found")
-    {
-        return Err(
-            "Repository not found or requires GitHub sign-in with private repo access.".to_owned(),
-        );
-    }
-    let summary = sanitized
-        .lines()
-        .find(|line| !line.trim().is_empty())
-        .unwrap_or("Git import failed.");
-    Err(format!("GitHub import failed: {}", summary.trim()))
-}
-
-fn encode_base64(input: &[u8]) -> String {
-    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
-    for chunk in input.chunks(3) {
-        let b0 = chunk[0] as u32;
-        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
-        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
-        let triple = (b0 << 16) | (b1 << 8) | b2;
-        out.push(TABLE[((triple >> 18) & 0x3F) as usize] as char);
-        out.push(TABLE[((triple >> 12) & 0x3F) as usize] as char);
-        if chunk.len() > 1 {
-            out.push(TABLE[((triple >> 6) & 0x3F) as usize] as char);
-        } else {
-            out.push('=');
-        }
-        if chunk.len() > 2 {
-            out.push(TABLE[(triple & 0x3F) as usize] as char);
-        } else {
-            out.push('=');
-        }
-    }
-    out
-}
-
-fn scrub_token(text: &str, access_token: Option<&str>) -> String {
-    match access_token {
-        Some(token) if !token.is_empty() => text.replace(token, "[REDACTED]"),
-        _ => text.to_owned(),
-    }
+    Ok(())
 }
 
 pub(crate) fn validate_github_token(token: &str) -> Result<&str, String> {
@@ -377,7 +532,7 @@ pub(crate) fn parse_github_repo_url(raw: &str) -> Result<(String, String), Strin
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_github_repo_url, scrub_token, validate_github_token};
+    use super::{parse_github_repo_url, strip_top_component_safely, validate_github_token};
 
     #[test]
     fn parses_valid_https_github_urls() {
@@ -408,17 +563,23 @@ mod tests {
     }
 
     #[test]
-    fn validates_and_scrubs_tokens() {
+    fn rejects_traversal_in_archive_paths() {
+        assert_eq!(
+            strip_top_component_safely("Ronyeel-astryx-abc123/src/App.tsx")
+                .unwrap()
+                .to_str()
+                .unwrap(),
+            "src/App.tsx"
+        );
+        assert!(strip_top_component_safely("Ronyeel-astryx-abc123/../../etc/passwd").is_none());
+        assert!(strip_top_component_safely("/etc/passwd").is_none());
+        assert!(strip_top_component_safely("Ronyeel-astryx-abc123/").is_none());
+    }
+
+    #[test]
+    fn validates_tokens() {
         assert!(validate_github_token("gho_validToken123").is_ok());
         assert!(validate_github_token("bad\ntoken").is_err());
         assert!(validate_github_token("").is_err());
-        assert_eq!(
-            scrub_token("fatal: header Bearer gho_secret failed", Some("gho_secret")),
-            "fatal: header Bearer [REDACTED] failed"
-        );
-        assert_eq!(
-            super::encode_base64(b"x-access-token:abc"),
-            "eC1hY2Nlc3MtdG9rZW46YWJj"
-        );
     }
 }
