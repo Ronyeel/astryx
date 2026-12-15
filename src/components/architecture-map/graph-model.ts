@@ -455,6 +455,94 @@ export function buildContainmentEdges(
   ];
 }
 
+export type BlastRadius = {
+  upstream: Map<string, number>;
+  downstream: Map<string, number>;
+  directUpstreamCount: number;
+  transitiveUpstreamCount: number;
+  directDownstreamCount: number;
+  transitiveDownstreamCount: number;
+};
+
+/**
+ * Computes multi-hop upstream (callers/importers) and downstream (dependencies)
+ * impact sets for a target file using bounded BFS.
+ */
+export function computeBlastRadius(
+  targetPath: string,
+  edges: AnalysisGraphEdge[],
+  maxDepth = 4,
+): BlastRadius {
+  const incoming = new Map<string, string[]>();
+  const outgoing = new Map<string, string[]>();
+
+  for (const edge of edges) {
+    let inc = incoming.get(edge.toPath);
+    if (!inc) {
+      inc = [];
+      incoming.set(edge.toPath, inc);
+    }
+    inc.push(edge.fromPath);
+
+    let out = outgoing.get(edge.fromPath);
+    if (!out) {
+      out = [];
+      outgoing.set(edge.fromPath, out);
+    }
+    out.push(edge.toPath);
+  }
+
+  const bfs = (adj: Map<string, string[]>) => {
+    const visited = new Map<string, number>();
+    const queue: Array<[string, number]> = [[targetPath, 0]];
+    let head = 0;
+    while (head < queue.length) {
+      const [current, depth] = queue[head++];
+      if (depth >= maxDepth) continue;
+      const neighbors = adj.get(current);
+      if (!neighbors) continue;
+      for (const next of neighbors) {
+        if (next === targetPath || visited.has(next)) continue;
+        visited.set(next, depth + 1);
+        queue.push([next, depth + 1]);
+      }
+    }
+    return visited;
+  };
+
+  const upstream = bfs(incoming);
+  const downstream = bfs(outgoing);
+  let directUpstreamCount = 0;
+  for (const depth of upstream.values()) {
+    if (depth === 1) directUpstreamCount += 1;
+  }
+  let directDownstreamCount = 0;
+  for (const depth of downstream.values()) {
+    if (depth === 1) directDownstreamCount += 1;
+  }
+
+  return {
+    upstream,
+    downstream,
+    directUpstreamCount,
+    transitiveUpstreamCount: upstream.size - directUpstreamCount,
+    directDownstreamCount,
+    transitiveDownstreamCount: downstream.size - directDownstreamCount,
+  };
+}
+
+/**
+ * Maps a file's total coupling degree into a restrained architectural heat color.
+ */
+export function hotspotColor(degree: number, maxDegree: number): string {
+  if (degree <= 0 || maxDegree <= 0) return '#475569';
+  const ratio = Math.min(1, degree / Math.max(maxDegree, 4));
+  if (ratio >= 0.72) return '#f87171';
+  if (ratio >= 0.42) return '#f59e0b';
+  if (ratio >= 0.18) return '#60a5fa';
+  return '#64748b';
+}
+
 export function groupFiles(files: ScannedFile[]): ExplorerGroup[] {
   const groups = new Map<string, ScannedFile[]>();
   for (const file of files) {

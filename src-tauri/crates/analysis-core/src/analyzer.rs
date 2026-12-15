@@ -271,7 +271,8 @@ where
         });
     }
     report.files = scan.files;
-    report.dependencies = crate::dependency::analyze_dependencies(
+    report.dependencies = crate::dependency::analyze_dependencies_with_root(
+        &canonical_root,
         &report.files,
         &report.imports,
         report.stats.imports_found > report.imports.len(),

@@ -1,7 +1,9 @@
-//! Conservative resolution of relative JavaScript and TypeScript imports.
+//! Resolution of relative and path-aliased (`tsconfig.json`/`jsconfig.json`)
+//! JavaScript and TypeScript imports, plus strongly-connected cycle detection.
 
 use std::{
     collections::{HashMap, HashSet},
+    fs,
     path::{Component, Path},
 };
 
@@ -73,10 +75,43 @@ pub struct DependencyReport {
     pub circular_groups: Vec<CircularDependency>,
 }
 
+#[derive(Clone, Debug, Default)]
+struct PathAliases {
+    base_url: Option<String>,
+    rules: Vec<AliasRule>,
+}
+
+#[derive(Clone, Debug)]
+struct AliasRule {
+    prefix: String,
+    suffix: String,
+    has_wildcard: bool,
+    targets: Vec<String>,
+}
+
 pub fn analyze_dependencies(
     files: &[ScannedFile],
     imports: &[ImportReference],
     imports_truncated: bool,
+) -> DependencyReport {
+    analyze_dependencies_with_aliases(files, imports, imports_truncated, &PathAliases::default())
+}
+
+pub fn analyze_dependencies_with_root(
+    root: &Path,
+    files: &[ScannedFile],
+    imports: &[ImportReference],
+    imports_truncated: bool,
+) -> DependencyReport {
+    let aliases = load_path_aliases(root);
+    analyze_dependencies_with_aliases(files, imports, imports_truncated, &aliases)
+}
+
+fn analyze_dependencies_with_aliases(
+    files: &[ScannedFile],
+    imports: &[ImportReference],
+    imports_truncated: bool,
+    aliases: &PathAliases,
 ) -> DependencyReport {
     let known_paths = files
         .iter()
@@ -96,54 +131,72 @@ pub fn analyze_dependencies(
     let mut internal_links = Vec::<(&str, &str)>::new();
 
     for reference in imports {
-        if !reference.source.starts_with('.') {
-            report.stats.external_imports += 1;
-            if report.imports.len() < MAX_IMPORT_RECORDS {
-                report
-                    .imports
-                    .push(analyzed_import(reference, ImportResolution::External, None));
-            }
-            continue;
-        }
-
         let importer_language = file_languages
             .get(reference.relative_path.as_str())
             .copied()
             .unwrap_or(SourceLanguage::JavaScript);
-        let Some(target) = resolve_relative(
-            &reference.relative_path,
-            &reference.source,
-            importer_language,
-            &known_paths,
-            &mut base_buf,
-            &mut candidate_buf,
-        ) else {
-            report.stats.unresolved_local_imports += 1;
-            if report.imports.len() < MAX_IMPORT_RECORDS {
-                report.imports.push(analyzed_import(
-                    reference,
-                    ImportResolution::Unresolved,
-                    None,
-                ));
+
+        let resolution_target = if reference.source.starts_with('.') {
+            match resolve_relative(
+                &reference.relative_path,
+                &reference.source,
+                importer_language,
+                &known_paths,
+                &mut base_buf,
+                &mut candidate_buf,
+            ) {
+                Some(target) => (ImportResolution::Internal, Some(target)),
+                None => (ImportResolution::Unresolved, None),
             }
-            continue;
+        } else {
+            resolve_aliased(
+                &reference.source,
+                importer_language,
+                aliases,
+                &known_paths,
+                &mut base_buf,
+                &mut candidate_buf,
+            )
         };
-        report.stats.internal_dependencies += 1;
-        internal_links.push((reference.relative_path.as_str(), target));
-        if report.edges.len() < MAX_IMPORT_RECORDS {
-            report.edges.push(DependencyEdge {
-                from_path: reference.relative_path.clone(),
-                to_path: target.to_owned(),
-                source: reference.source.clone(),
-                line: reference.line,
-            });
-        }
-        if report.imports.len() < MAX_IMPORT_RECORDS {
-            report.imports.push(analyzed_import(
-                reference,
-                ImportResolution::Internal,
-                Some(target.to_owned()),
-            ));
+
+        match resolution_target {
+            (ImportResolution::Internal, Some(target)) => {
+                report.stats.internal_dependencies += 1;
+                internal_links.push((reference.relative_path.as_str(), target));
+                if report.edges.len() < MAX_IMPORT_RECORDS {
+                    report.edges.push(DependencyEdge {
+                        from_path: reference.relative_path.clone(),
+                        to_path: target.to_owned(),
+                        source: reference.source.clone(),
+                        line: reference.line,
+                    });
+                }
+                if report.imports.len() < MAX_IMPORT_RECORDS {
+                    report.imports.push(analyzed_import(
+                        reference,
+                        ImportResolution::Internal,
+                        Some(target.to_owned()),
+                    ));
+                }
+            }
+            (ImportResolution::Unresolved, _) => {
+                report.stats.unresolved_local_imports += 1;
+                if report.imports.len() < MAX_IMPORT_RECORDS {
+                    report.imports.push(analyzed_import(
+                        reference,
+                        ImportResolution::Unresolved,
+                        None,
+                    ));
+                }
+            }
+            _ => {
+                report.stats.external_imports += 1;
+                if report.imports.len() < MAX_IMPORT_RECORDS {
+                    report
+                        .imports
+                        .push(analyzed_import(reference, ImportResolution::External, None));
+                }
+            }
         }
     }
 
@@ -183,13 +236,86 @@ fn resolve_relative<'a>(
     if !normalize_joined(importer_parent, Path::new(source), base_buf) {
         return None;
     }
+    resolve_candidate(importer_language, known_paths, base_buf, candidate_buf)
+}
 
+fn resolve_aliased<'a>(
+    source: &str,
+    importer_language: SourceLanguage,
+    aliases: &PathAliases,
+    known_paths: &HashSet<&'a str>,
+    base_buf: &mut String,
+    candidate_buf: &mut String,
+) -> (ImportResolution, Option<&'a str>) {
+    let base_dir = aliases.base_url.as_deref().unwrap_or("");
+    let mut matched_any_rule = false;
+
+    for rule in &aliases.rules {
+        let matched_middle = if rule.has_wildcard {
+            if source.len() >= rule.prefix.len() + rule.suffix.len()
+                && source.starts_with(&rule.prefix)
+                && source.ends_with(&rule.suffix)
+            {
+                Some(&source[rule.prefix.len()..source.len() - rule.suffix.len()])
+            } else {
+                None
+            }
+        } else if source == rule.prefix {
+            Some("")
+        } else {
+            None
+        };
+
+        let Some(middle) = matched_middle else {
+            continue;
+        };
+        matched_any_rule = true;
+
+        for target_pattern in &rule.targets {
+            let expanded = if rule.has_wildcard {
+                target_pattern.replacen('*', middle, 1)
+            } else {
+                target_pattern.clone()
+            };
+            if normalize_joined(Path::new(base_dir), Path::new(&expanded), base_buf) {
+                if let Some(found) =
+                    resolve_candidate(importer_language, known_paths, base_buf, candidate_buf)
+                {
+                    return (ImportResolution::Internal, Some(found));
+                }
+            }
+        }
+    }
+
+    if matched_any_rule {
+        return (ImportResolution::Unresolved, None);
+    }
+
+    if let Some(base_url) = aliases.base_url.as_deref() {
+        if normalize_joined(Path::new(base_url), Path::new(source), base_buf) {
+            if let Some(found) =
+                resolve_candidate(importer_language, known_paths, base_buf, candidate_buf)
+            {
+                return (ImportResolution::Internal, Some(found));
+            }
+        }
+    }
+
+    (ImportResolution::External, None)
+}
+
+fn resolve_candidate<'a>(
+    importer_language: SourceLanguage,
+    known_paths: &HashSet<&'a str>,
+    base_buf: &str,
+    candidate_buf: &mut String,
+) -> Option<&'a str> {
     let extensions = match importer_language {
         SourceLanguage::TypeScript => &TS_EXTENSIONS,
         SourceLanguage::JavaScript => &JS_EXTENSIONS,
     };
 
-    if let Some(extension) = Path::new(base_buf.as_str())
+    if let Some(extension) = Path::new(base_buf)
         .extension()
         .and_then(|value| value.to_str())
     {
@@ -211,7 +337,7 @@ fn resolve_relative<'a>(
                 }
             }
         }
-        return known_paths.get(base_buf.as_str()).copied();
+        return known_paths.get(base_buf).copied();
     }
 
     for extension in extensions {
@@ -235,6 +361,212 @@ fn resolve_relative<'a>(
     }
 
     None
+}
+
+fn load_path_aliases(root: &Path) -> PathAliases {
+    let mut aliases = PathAliases::default();
+    let mut seen_patterns = HashSet::new();
+
+    for filename in [
+        "tsconfig.app.json",
+        "tsconfig.json",
+        "tsconfig.base.json",
+        "jsconfig.json",
+    ] {
+        let config_path = root.join(filename);
+        let Ok(raw) = fs::read_to_string(&config_path) else {
+            continue;
+        };
+        if raw.len() > 64 * 1024 {
+            continue;
+        }
+        let cleaned = strip_jsonc_comments(&raw);
+        if aliases.base_url.is_none() {
+            aliases.base_url = extract_json_string_field(&cleaned, "baseUrl");
+        }
+        for (pattern, targets) in extract_tsconfig_paths(&cleaned) {
+            if seen_patterns.insert(pattern.clone()) {
+                if let Some(star) = pattern.find('*') {
+                    aliases.rules.push(AliasRule {
+                        prefix: pattern[..star].to_owned(),
+                        suffix: pattern[star + 1..].to_owned(),
+                        has_wildcard: true,
+                        targets,
+                    });
+                } else {
+                    aliases.rules.push(AliasRule {
+                        prefix: pattern,
+                        suffix: String::new(),
+                        has_wildcard: false,
+                        targets,
+                    });
+                }
+            }
+        }
+    }
+
+    // Match more specific alias prefixes first (e.g. `@/components/*` before `@/*`).
+    aliases.rules.sort_by(|left, right| {
+        right
+            .prefix
+            .len()
+            .cmp(&left.prefix.len())
+            .then_with(|| left.has_wildcard.cmp(&right.has_wildcard))
+    });
+    aliases
+}
+
+fn strip_jsonc_comments(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = String::with_capacity(input.len());
+    let mut i = 0;
+    let mut in_string = false;
+
+    while i < bytes.len() {
+        if in_string {
+            let b = bytes[i];
+            out.push(b as char);
+            if b == b'\\' && i + 1 < bytes.len() {
+                out.push(bytes[i + 1] as char);
+                i += 2;
+                continue;
+            }
+            if b == b'"' {
+                in_string = false;
+            }
+            i += 1;
+            continue;
+        }
+
+        if bytes[i] == b'"' {
+            in_string = true;
+            out.push('"');
+            i += 1;
+            continue;
+        }
+        if bytes[i] == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
+            i += 2;
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if bytes[i] == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'*' {
+            i += 2;
+            while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                i += 1;
+            }
+            i = (i + 2).min(bytes.len());
+            continue;
+        }
+        out.push(bytes[i] as char);
+        i += 1;
+    }
+    out
+}
+
+fn read_json_string(bytes: &[u8], start: usize) -> Option<(String, usize)> {
+    if start >= bytes.len() || bytes[start] != b'"' {
+        return None;
+    }
+    let mut out = String::new();
+    let mut i = start + 1;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'\\' && i + 1 < bytes.len() {
+            out.push(bytes[i + 1] as char);
+            i += 2;
+            continue;
+        }
+        if b == b'"' {
+            return Some((out, i + 1));
+        }
+        out.push(b as char);
+        i += 1;
+    }
+    None
+}
+
+fn skip_ws(bytes: &[u8], mut i: usize) -> usize {
+    while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+        i += 1;
+    }
+    i
+}
+
+fn extract_json_string_field(json: &str, key: &str) -> Option<String> {
+    let needle = format!("\"{key}\"");
+    let pos = json.find(&needle)?;
+    let bytes = json.as_bytes();
+    let mut i = skip_ws(bytes, pos + needle.len());
+    if i >= bytes.len() || bytes[i] != b':' {
+        return None;
+    }
+    i = skip_ws(bytes, i + 1);
+    read_json_string(bytes, i).map(|(value, _)| value)
+}
+
+fn extract_tsconfig_paths(json: &str) -> Vec<(String, Vec<String>)> {
+    let Some(pos) = json.find("\"paths\"") else {
+        return Vec::new();
+    };
+    let bytes = json.as_bytes();
+    let mut i = skip_ws(bytes, pos + "\"paths\"".len());
+    if i >= bytes.len() || bytes[i] != b':' {
+        return Vec::new();
+    }
+    i = skip_ws(bytes, i + 1);
+    if i >= bytes.len() || bytes[i] != b'{' {
+        return Vec::new();
+    }
+    i += 1;
+
+    let mut entries = Vec::new();
+    while i < bytes.len() {
+        i = skip_ws(bytes, i);
+        if i >= bytes.len() || bytes[i] == b'}' {
+            break;
+        }
+        if bytes[i] == b',' {
+            i += 1;
+            continue;
+        }
+        let Some((pattern, next)) = read_json_string(bytes, i) else {
+            break;
+        };
+        i = skip_ws(bytes, next);
+        if i >= bytes.len() || bytes[i] != b':' {
+            break;
+        }
+        i = skip_ws(bytes, i + 1);
+        if i >= bytes.len() || bytes[i] != b'[' {
+            break;
+        }
+        i += 1;
+
+        let mut targets = Vec::new();
+        while i < bytes.len() {
+            i = skip_ws(bytes, i);
+            if i >= bytes.len() || bytes[i] == b']' {
+                i = (i + 1).min(bytes.len());
+                break;
+            }
+            if bytes[i] == b',' {
+                i += 1;
+                continue;
+            }
+            if let Some((target, next_idx)) = read_json_string(bytes, i) {
+                targets.push(target);
+                i = next_idx;
+            } else {
+                break;
+            }
+        }
+        if !targets.is_empty() {
+            entries.push((pattern, targets));
+        }
+    }
+    entries
 }
 
 fn normalize_joined(base: &Path, suffix: &Path, out: &mut String) -> bool {
@@ -434,6 +766,43 @@ mod tests {
 
         let report = analyze_dependencies(&files, &imports, false);
         assert_eq!(report.edges[0].to_path, "src/shared.js");
+    }
+
+    #[test]
+    fn resolves_tsconfig_path_aliases_and_baseurl() {
+        let dir = tempfile::tempdir().expect("tempdir should create");
+        std::fs::write(
+            dir.path().join("tsconfig.json"),
+            r#"{
+              // JSONC comment
+              "compilerOptions": {
+                "baseUrl": ".",
+                "paths": {
+                  "@/*": ["./src/*"]
+                }
+              }
+            }"#,
+        )
+        .expect("tsconfig should write");
+
+        let files = vec![
+            file("src/App.tsx"),
+            file("src/lib/api.ts"),
+            file("src/utils/index.ts"),
+        ];
+        let imports = vec![
+            import("src/App.tsx", "@/lib/api"),
+            import("src/App.tsx", "@/utils"),
+            import("src/App.tsx", "@/missing"),
+            import("src/App.tsx", "react"),
+        ];
+
+        let report = super::analyze_dependencies_with_root(dir.path(), &files, &imports, false);
+        assert_eq!(report.stats.internal_dependencies, 2);
+        assert_eq!(report.stats.unresolved_local_imports, 1);
+        assert_eq!(report.stats.external_imports, 1);
+        assert_eq!(report.edges[0].to_path, "src/lib/api.ts");
+        assert_eq!(report.edges[1].to_path, "src/utils/index.ts");
     }
 
     #[test]

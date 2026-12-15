@@ -25,15 +25,24 @@ import type { MapFocusContext } from '@/lib/gemini';
 import { CodeInspector, MapCount, RelationshipList } from './CodeInspector';
 import {
   buildContainmentEdges,
+  computeBlastRadius,
   dependencyRelationId,
   fileNodeId,
   groupFiles,
+  hotspotColor,
   layoutNodes,
 } from './graph-model';
 import { GraphCanvas, type GraphCanvasHandle, type GraphViewport } from './GraphCanvas';
 import { ChevronIcon, SearchIcon } from './Icons';
 import { mapPalette } from './palette';
-import type { ExplorerTab, LanguageFilter, MapEdge, MapNode, WorkspacePane } from './types';
+import type {
+  ExplorerTab,
+  LanguageFilter,
+  MapEdge,
+  MapLens,
+  MapNode,
+  WorkspacePane,
+} from './types';
 import { usePaneResize } from './usePaneResize';
 
 const AIWorkspace = lazy(() =>
@@ -76,6 +85,9 @@ export default function ArchitectureMap({
   const [searching, setSearching] = useState(false);
   const [explorerTab, setExplorerTab] = useState<ExplorerTab>('explorer');
   const [workspacePane, setWorkspacePane] = useState<WorkspacePane>('map');
+  const [mapLens, setMapLens] = useState<MapLens>('default');
+  const [quickJumpOpen, setQuickJumpOpen] = useState(false);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
   const [languageFilter, setLanguageFilter] = useState<Set<LanguageFilter>>(
     () => new Set(['typescript', 'javascript']),
   );
@@ -287,6 +299,30 @@ export default function ArchitectureMap({
       });
   }, [analysisId, projectId, selected, source, sourceLoadingMore]);
 
+  useEffect(() => {
+    function handleKeyDown(event: KeyboardEvent) {
+      const target = event.target as HTMLElement | null;
+      const isTyping =
+        target &&
+        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable);
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        searchInputRef.current?.focus();
+        searchInputRef.current?.select();
+        setQuickJumpOpen(true);
+      } else if (!isTyping && event.key === '/') {
+        event.preventDefault();
+        searchInputRef.current?.focus();
+        setQuickJumpOpen(true);
+      } else if (event.key === 'Escape' && quickJumpOpen) {
+        setQuickJumpOpen(false);
+        searchInputRef.current?.blur();
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [quickJumpOpen]);
+
   const activeGraph =
     selectedFolder && folderGraph
       ? folderGraph
@@ -371,8 +407,45 @@ export default function ArchitectureMap({
   useEffect(() => {
     onFocusChange?.(mapFocusContext);
   }, [mapFocusContext, onFocusChange]);
+  const blastTargetPath = selected?.relativePath ?? focusedPath ?? overviewHighlightPath ?? null;
+  const blastRadius = useMemo(
+    () =>
+      blastTargetPath && activeGraph?.edges
+        ? computeBlastRadius(blastTargetPath, activeGraph.edges, 4)
+        : null,
+    [activeGraph, blastTargetPath],
+  );
+  const maxFileDegree = useMemo(() => {
+    let max = 0;
+    for (const file of filteredFiles) {
+      const d = file.inDegree + file.outDegree;
+      if (d > max) max = d;
+    }
+    return max;
+  }, [filteredFiles]);
+  const quickJumpMatches = useMemo(() => {
+    const term = query.trim().toLowerCase();
+    if (!term) return [];
+    const pool = activeGraph?.nodes ?? [];
+    const scored: Array<{ file: AnalysisGraphNode; score: number }> = [];
+    for (const file of pool) {
+      const lower = file.relativePath.toLowerCase();
+      const base = lower.slice(lower.lastIndexOf('/') + 1);
+      if (base === term) scored.push({ file, score: 100 });
+      else if (base.startsWith(term)) scored.push({ file, score: 80 });
+      else if (base.includes(term)) scored.push({ file, score: 60 });
+      else if (lower.includes(term)) scored.push({ file, score: 40 });
+    }
+    scored.sort(
+      (a, b) =>
+        b.score - a.score ||
+        b.file.inDegree + b.file.outDegree - (a.file.inDegree + a.file.outDegree),
+    );
+    return scored.slice(0, 8).map((item) => item.file);
+  }, [activeGraph, query]);
   const nodes = useMemo<MapNode[]>(() => {
     const focusedFolderPaths = focusedFolders ?? new Set<string>();
+    const impactActive = mapLens === 'impact' && blastRadius !== null && blastTargetPath !== null;
     return layoutResult.nodes
       .filter((node) => (node.data.kind === 'file' ? showFiles : true))
       .map((node) => {
@@ -391,22 +464,55 @@ export default function ArchitectureMap({
           (filePath === highlightedEdgeEndpoints.fromPath ||
             filePath === highlightedEdgeEndpoints.toPath);
         const isOverviewRelated = highlightedRelation ? isHighlightedEndpoint : isFocused;
+
+        const upstreamHop =
+          filePath && impactActive ? blastRadius.upstream.get(filePath) : undefined;
+        const downstreamHop =
+          filePath && impactActive ? blastRadius.downstream.get(filePath) : undefined;
+        const inImpactSet =
+          impactActive &&
+          (filePath === blastTargetPath ||
+            upstreamHop !== undefined ||
+            downstreamHop !== undefined);
+
         const dimmed = highlightedRelation
           ? !isHighlightedEndpoint
-          : overviewHighlightPath
-            ? !isOverviewRelated
-            : focusedPath || selectedFolder
-              ? !isFocused
-              : false;
+          : impactActive
+            ? !inImpactSet
+            : overviewHighlightPath
+              ? !isOverviewRelated
+              : focusedPath || selectedFolder
+                ? !isFocused
+                : false;
         const highlighted = Boolean(
-          isSelected || isHighlightedEndpoint || (overviewHighlightPath && isOverviewRelated),
+          isSelected ||
+          isHighlightedEndpoint ||
+          (impactActive && inImpactSet) ||
+          (overviewHighlightPath && isOverviewRelated),
         );
+
+        let color = node.color;
+        if (node.data.kind === 'file') {
+          if (impactActive) {
+            if (filePath === blastTargetPath) {
+              color = mapPalette.selected;
+            } else if (upstreamHop !== undefined) {
+              color = upstreamHop === 1 ? '#f87171' : upstreamHop === 2 ? '#fb923c' : '#f59e0b';
+            } else if (downstreamHop !== undefined) {
+              color = downstreamHop === 1 ? '#38bdf8' : '#60a5fa';
+            }
+          } else if (mapLens === 'hotspots') {
+            color = hotspotColor(node.data.file.inDegree + node.data.file.outDegree, maxFileDegree);
+          }
+        }
+
         const nextData =
           node.data.kind === 'folder' && node.data.path === selectedFolder && folderGraph
             ? { ...node.data, fileCount: folderGraph.totalNodes }
             : node.data;
         return {
           ...node,
+          color,
           data: nextData,
           selected: isSelected,
           dimmed,
@@ -414,14 +520,18 @@ export default function ArchitectureMap({
         };
       });
   }, [
+    blastRadius,
+    blastTargetPath,
     focusedFolders,
     focusedPath,
     focusedPaths,
     folderGraph,
     highlightedEdgeEndpoints,
     highlightedRelation,
-    overviewHighlightPath,
     layoutResult,
+    mapLens,
+    maxFileDegree,
+    overviewHighlightPath,
     selectedFolder,
     showFiles,
   ]);
@@ -775,6 +885,23 @@ export default function ArchitectureMap({
     }
   };
 
+  const flyToFile = (file: AnalysisGraphNode) => {
+    setQuickJumpOpen(false);
+    setQuery('');
+    setResults([]);
+    setSearchPerformed(false);
+    highlightOverviewFile(file);
+    setWorkspacePane('map');
+    window.requestAnimationFrame(() => {
+      canvasHandleRef.current?.fitView({
+        nodeIds: [fileNodeId(file.relativePath)],
+        padding: 0.35,
+        duration: 280,
+        maxZoom: 1.5,
+      });
+    });
+  };
+
   return (
     <section
       className="flex h-full min-h-0 flex-1 flex-col overflow-hidden"
@@ -782,41 +909,81 @@ export default function ArchitectureMap({
     >
       {headerSearchTarget &&
         createPortal(
-          <form
-            className="mx-auto flex w-full max-w-2xl items-center"
-            onSubmit={(event) => void runSearch(event)}
-            role="search"
-          >
-            <label className="sr-only" htmlFor="map-file-search">
-              Search files and map nodes
-            </label>
-            <div className="flex min-w-0 flex-1 items-center gap-2 rounded-md border border-border bg-card px-2.5 focus-within:border-border-strong">
-              <SearchIcon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-              <input
-                id="map-file-search"
-                className="min-w-0 flex-1 bg-transparent py-1.5 text-xs outline-none placeholder:text-muted-foreground"
-                value={query}
-                onChange={(event) => {
-                  searchRequestId.current += 1;
-                  setQuery(event.target.value);
-                  setSearchPerformed(false);
-                  setResults([]);
-                  setSearching(false);
-                }}
-                placeholder="Search nodes by name or path…"
-                autoComplete="off"
-              />
-              <button
-                className="rounded p-1 text-muted-foreground hover:bg-background hover:text-foreground disabled:opacity-50"
-                type="submit"
-                aria-label={searching ? 'Searching nodes' : 'Search nodes'}
-                title={searching ? 'Searching' : 'Search'}
-                disabled={searching || !query.trim()}
+          <div className="relative mx-auto w-full max-w-2xl">
+            <form
+              className="flex w-full items-center"
+              onSubmit={(event) => {
+                if (quickJumpMatches.length > 0 && quickJumpOpen) {
+                  event.preventDefault();
+                  flyToFile(quickJumpMatches[0]);
+                  return;
+                }
+                void runSearch(event);
+              }}
+              role="search"
+            >
+              <label className="sr-only" htmlFor="map-file-search">
+                Search files and map nodes
+              </label>
+              <div className="flex min-w-0 flex-1 items-center gap-2 rounded-md border border-border bg-card px-2.5 focus-within:border-border-strong">
+                <SearchIcon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                <input
+                  ref={searchInputRef}
+                  id="map-file-search"
+                  className="min-w-0 flex-1 bg-transparent py-1.5 text-xs outline-none placeholder:text-muted-foreground"
+                  value={query}
+                  onFocus={() => setQuickJumpOpen(true)}
+                  onBlur={() => window.setTimeout(() => setQuickJumpOpen(false), 140)}
+                  onChange={(event) => {
+                    searchRequestId.current += 1;
+                    setQuery(event.target.value);
+                    setSearchPerformed(false);
+                    setResults([]);
+                    setSearching(false);
+                    setQuickJumpOpen(true);
+                  }}
+                  placeholder="Jump to file or node (Ctrl+K)…"
+                  autoComplete="off"
+                />
+                <button
+                  className="rounded p-1 text-muted-foreground hover:bg-background hover:text-foreground disabled:opacity-50"
+                  type="submit"
+                  aria-label={searching ? 'Searching nodes' : 'Search nodes'}
+                  title={searching ? 'Searching' : 'Search'}
+                  disabled={searching || !query.trim()}
+                >
+                  <SearchIcon className="h-4 w-4" />
+                </button>
+              </div>
+            </form>
+            {quickJumpOpen && quickJumpMatches.length > 0 && (
+              <ul
+                role="listbox"
+                aria-label="Matching map nodes"
+                className="absolute left-0 right-0 top-full z-50 mt-1 max-h-64 overflow-auto rounded-md border border-border-strong bg-card py-1 shadow-xl"
               >
-                <SearchIcon className="h-4 w-4" />
-              </button>
-            </div>
-          </form>,
+                {quickJumpMatches.map((file) => (
+                  <li key={file.relativePath}>
+                    <button
+                      type="button"
+                      onMouseDown={(event) => {
+                        event.preventDefault();
+                        flyToFile(file);
+                      }}
+                      className="flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left text-xs hover:bg-card-subtle"
+                    >
+                      <span className="min-w-0 truncate font-mono text-foreground">
+                        {file.relativePath}
+                      </span>
+                      <span className="shrink-0 tabular-nums text-[11px] text-muted-foreground">
+                        {file.inDegree} in, {file.outDegree} out
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>,
           headerSearchTarget,
         )}
       <nav
@@ -1227,7 +1394,44 @@ export default function ArchitectureMap({
               {!overviewHighlightPath && <span>{folderCount.toLocaleString()} folders</span>}
               <span>{edges.length.toLocaleString()} links</span>
             </div>
-            <div className="flex items-center gap-1">
+            <div className="flex items-center gap-1.5">
+              <div
+                className="inline-flex items-center rounded border border-border bg-background p-0.5"
+                role="group"
+                aria-label="Map lens"
+              >
+                {(
+                  [
+                    ['default', 'Default'],
+                    ['hotspots', 'Hotspots'],
+                    ['impact', 'Impact'],
+                  ] as const
+                ).map(([lensId, lensLabel]) => {
+                  const disabled = lensId === 'impact' && !blastTargetPath;
+                  const active = mapLens === lensId;
+                  return (
+                    <button
+                      key={lensId}
+                      type="button"
+                      disabled={disabled}
+                      aria-pressed={active}
+                      onClick={() => setMapLens(lensId)}
+                      title={
+                        lensId === 'impact' && !blastTargetPath
+                          ? 'Select a file to inspect its blast radius'
+                          : lensLabel
+                      }
+                      className={`rounded px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                        active
+                          ? 'bg-card text-foreground'
+                          : 'text-muted-foreground hover:text-foreground'
+                      } disabled:opacity-35`}
+                    >
+                      {lensLabel}
+                    </button>
+                  );
+                })}
+              </div>
               {(focusedPath || selectedFolder || overviewHighlightPath) && (
                 <button
                   type="button"
@@ -1495,6 +1699,33 @@ export default function ArchitectureMap({
                         <MapCount label="Source lines" value={source?.lineCount ?? 0} />
                         <MapCount label="Imported by" value={selected.inDegree} />
                         <MapCount label="Imports" value={selected.outDegree} />
+                        {blastRadius && (
+                          <div className="flex items-baseline justify-between gap-2 pt-1">
+                            <dt className="text-muted-foreground">Blast radius</dt>
+                            <dd className="tabular-nums text-foreground">
+                              <span
+                                className={
+                                  blastRadius.upstream.size > 0
+                                    ? 'font-medium text-amber-300'
+                                    : 'text-muted-foreground'
+                                }
+                              >
+                                {blastRadius.upstream.size} affected
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setMapLens((current) =>
+                                    current === 'impact' ? 'default' : 'impact',
+                                  )
+                                }
+                                className="ml-2 text-[11px] font-medium text-accent hover:underline"
+                              >
+                                {mapLens === 'impact' ? 'Reset' : 'Highlight'}
+                              </button>
+                            </dd>
+                          </div>
+                        )}
                       </dl>
                       {outgoingEdges.length > 0 && (
                         <RelationshipList
