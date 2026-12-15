@@ -26,7 +26,6 @@
     "@tauri-apps/plugin-deep-link": "^2.6.3",
     "@tauri-apps/plugin-dialog": "^2.0.0",
     "@tauri-apps/plugin-opener": "^2.7.3",
-    "@xyflow/react": "^13.1.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0"
   },

@@ -1,25 +1,15 @@
 import {
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useMemo,
   useRef,
   useState,
   type FormEvent,
-  type KeyboardEvent as KeyboardEventType,
-  type PointerEvent as PointerEventType,
 } from 'react';
 import { createPortal } from 'react-dom';
-import {
-  Controls,
-  MarkerType,
-  ReactFlow,
-  type Edge,
-  type ReactFlowInstance,
-  type Viewport,
-} from '@xyflow/react';
 import type { CSSProperties } from 'react';
-// @ts-ignore - CSS is imported at runtime, while some TS setups do not expose its declarations.
-import '@xyflow/react/dist/style.css';
 import {
   getAnalysisSource,
   getAnalysisGraph,
@@ -30,7 +20,9 @@ import {
   type AnalysisSource,
   type ScannedFile,
 } from '@/lib/analysis';
-import { CodeInspector, MapCount, RelationshipList, formatBytes } from './CodeInspector';
+import { formatBytes } from '@/lib/format';
+import type { MapFocusContext } from '@/lib/gemini';
+import { CodeInspector, MapCount, RelationshipList } from './CodeInspector';
 import {
   buildContainmentEdges,
   dependencyRelationId,
@@ -38,27 +30,33 @@ import {
   groupFiles,
   layoutNodes,
 } from './graph-model';
-import { nodeTypes } from './GraphNodes';
+import { GraphCanvas, type GraphCanvasHandle, type GraphViewport } from './GraphCanvas';
 import { ChevronIcon, SearchIcon } from './Icons';
 import { mapPalette } from './palette';
-import type { ExplorerTab, LanguageFilter, MapNode, WorkspacePane } from './types';
-import { AIWorkspace } from '@/components/AIWorkspace';
+import type { ExplorerTab, LanguageFilter, MapEdge, MapNode, WorkspacePane } from './types';
+import { usePaneResize } from './usePaneResize';
 
-type ResizablePane = 'explorer' | 'inspector' | 'details';
-const OVERVIEW_NODE_LIMIT = 600;
-const SMALL_OVERVIEW_NODE_LIMIT = 250;
-const OVERVIEW_EDGE_LIMIT = 420;
-const SMALL_OVERVIEW_EDGE_LIMIT = 140;
-const FOCUSED_NODE_LIMIT = 500;
-const FOCUSED_EDGE_LIMIT = 400;
+const AIWorkspace = lazy(() =>
+  import('@/components/AIWorkspace').then((module) => ({ default: module.AIWorkspace })),
+);
+
+const OVERVIEW_NODE_LIMIT = 1500;
+const SMALL_OVERVIEW_NODE_LIMIT = 800;
+const OVERVIEW_EDGE_LIMIT = 1600;
+const SMALL_OVERVIEW_EDGE_LIMIT = 800;
+const FOCUSED_NODE_LIMIT = 600;
+const FOCUSED_EDGE_LIMIT = 800;
 const EXPLORER_PAGE_SIZE = 200;
+const SOURCE_PAGE_SIZE = 180;
 
 export default function ArchitectureMap({
   projectId,
   analysisId,
+  onFocusChange,
 }: {
   projectId: string;
   analysisId: string;
+  onFocusChange?: (focus: MapFocusContext) => void;
 }) {
   const [graph, setGraph] = useState<AnalysisGraph | null>(null);
   const [explorerFiles, setExplorerFiles] = useState<ScannedFile[]>([]);
@@ -89,108 +87,24 @@ export default function ArchitectureMap({
   const [focusDepth, setFocusDepth] = useState(1);
   const [source, setSource] = useState<AnalysisSource | null>(null);
   const [sourceLoading, setSourceLoading] = useState(false);
+  const [sourceLoadingMore, setSourceLoadingMore] = useState(false);
   const [sourceError, setSourceError] = useState<string | null>(null);
   const [citationTarget, setCitationTarget] = useState<{ path: string; line: number } | null>(null);
-  const [visibleLineCount, setVisibleLineCount] = useState(180);
-  const [explorerWidth, setExplorerWidth] = useState(210);
-  const [inspectorWidth, setInspectorWidth] = useState(300);
-  const [detailsWidth, setDetailsWidth] = useState(260);
   const [explorerCollapsed, setExplorerCollapsed] = useState(false);
   const [inspectorCollapsed, setInspectorCollapsed] = useState(false);
   const [detailsCollapsed, setDetailsCollapsed] = useState(false);
+  const { explorerWidth, inspectorWidth, detailsWidth, resizeSeparator } = usePaneResize();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [headerSearchTarget, setHeaderSearchTarget] = useState<HTMLElement | null>(null);
   const [isSmallMap, setIsSmallMap] = useState(false);
-  const sourceLines = useMemo(() => {
-    if (!source?.content) return [];
-    const lines = source.content.split(/\r?\n/);
-    if (source.content.endsWith('\n')) lines.pop();
-    return lines;
-  }, [source]);
   const graphRequestId = useRef(0);
   const focusedGraphRequestId = useRef(0);
   const searchRequestId = useRef(0);
+  const sourceRequestId = useRef(0);
   const graphCanvasRef = useRef<HTMLDivElement | null>(null);
-  const flowInstanceRef = useRef<ReactFlowInstance<MapNode, Edge> | null>(null);
-  const relationStartViewport = useRef<Viewport | null>(null);
-  const zoomedOutRef = useRef<boolean | null>(null);
-  const dotScaleRef = useRef(-1);
-  const setGraphZoomMode = useCallback(
-    (zoom: number) => {
-      const canvas = graphCanvasRef.current;
-      if (!canvas) return;
-      const zoomedOut = zoom < (focusedPath || selectedFolder ? 0.42 : 0.82);
-      if (zoomedOutRef.current !== zoomedOut) {
-        canvas.classList.toggle('is-zoomed-out', zoomedOut);
-        zoomedOutRef.current = zoomedOut;
-      }
-      const dotScale = Math.min(5, 0.45 / Math.max(zoom, 0.02));
-      if (Math.abs(dotScaleRef.current - dotScale) >= 0.15) {
-        canvas.style.setProperty('--dot-scale', String(dotScale));
-        dotScaleRef.current = dotScale;
-      }
-    },
-    [focusedPath, selectedFolder],
-  );
-  const paneResizeRef = useRef<{
-    pane: ResizablePane;
-    startX: number;
-    startWidth: number;
-    direction: 1 | -1;
-  } | null>(null);
-
-  const paneWidths = { explorer: explorerWidth, inspector: inspectorWidth, details: detailsWidth };
-  const setPaneWidth = (pane: ResizablePane, width: number) => {
-    const bounds =
-      pane === 'explorer' ? [160, 340] : pane === 'inspector' ? [240, 520] : [200, 420];
-    const next = Math.max(bounds[0], Math.min(bounds[1], width));
-    if (pane === 'explorer') setExplorerWidth(next);
-    else if (pane === 'inspector') setInspectorWidth(next);
-    else setDetailsWidth(next);
-  };
-
-  const resizeSeparator = (pane: ResizablePane, direction: 1 | -1) => ({
-    role: 'separator' as const,
-    tabIndex: 0,
-    'aria-label': `Resize ${pane} panel`,
-    'aria-orientation': 'vertical' as const,
-    'aria-valuemin': pane === 'explorer' ? 160 : pane === 'inspector' ? 240 : 200,
-    'aria-valuemax': pane === 'explorer' ? 340 : pane === 'inspector' ? 520 : 420,
-    'aria-valuenow': paneWidths[pane],
-    className: `absolute ${direction === 1 ? 'right-0' : 'left-0'} top-0 z-20 hidden h-full w-1.5 cursor-col-resize touch-none hover:bg-sky-300/50 focus-visible:bg-sky-300/50 xl:block`,
-    onPointerDown: (event: PointerEventType<HTMLDivElement>) => {
-      event.currentTarget.setPointerCapture(event.pointerId);
-      paneResizeRef.current = {
-        pane,
-        startX: event.clientX,
-        startWidth: paneWidths[pane],
-        direction,
-      };
-    },
-    onPointerMove: (event: PointerEventType<HTMLDivElement>) => {
-      const start = paneResizeRef.current;
-      if (start?.pane === pane) {
-        setPaneWidth(pane, start.startWidth + (event.clientX - start.startX) * start.direction);
-      }
-    },
-    onPointerUp: () => {
-      paneResizeRef.current = null;
-    },
-    onPointerCancel: () => {
-      paneResizeRef.current = null;
-    },
-    onLostPointerCapture: () => {
-      paneResizeRef.current = null;
-    },
-    onKeyDown: (event: KeyboardEventType<HTMLDivElement>) => {
-      if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
-        event.preventDefault();
-        const delta = (event.key === 'ArrowRight' ? 16 : -16) * direction;
-        setPaneWidth(pane, paneWidths[pane] + delta);
-      }
-    },
-  });
+  const canvasHandleRef = useRef<GraphCanvasHandle | null>(null);
+  const relationStartViewport = useRef<GraphViewport | null>(null);
 
   const loadGraph = useCallback(async () => {
     const requestId = ++graphRequestId.current;
@@ -241,11 +155,6 @@ export default function ArchitectureMap({
   }, [loadGraph]);
 
   useEffect(() => {
-    const flow = flowInstanceRef.current;
-    if (flow) setGraphZoomMode(flow.getViewport().zoom);
-  }, [focusedPath, setGraphZoomMode]);
-
-  useEffect(() => {
     setHeaderSearchTarget(document.getElementById('map-node-search-slot'));
     const media = window.matchMedia('(max-width: 1279px)');
     const update = () => setIsSmallMap(media.matches);
@@ -254,11 +163,17 @@ export default function ArchitectureMap({
     return () => media.removeEventListener('change', update);
   }, []);
 
+  const selectedRelativePath = selected?.relativePath ?? null;
+  const citationTargetRef = useRef(citationTarget);
+  citationTargetRef.current = citationTarget;
+
   useEffect(() => {
-    if (!selected) {
+    const requestId = ++sourceRequestId.current;
+    if (!selectedRelativePath) {
       setSource(null);
       setSourceError(null);
       setSourceLoading(false);
+      setSourceLoadingMore(false);
       return;
     }
 
@@ -266,13 +181,18 @@ export default function ArchitectureMap({
     setSource(null);
     setSourceError(null);
     setSourceLoading(true);
-    setVisibleLineCount(180);
-    void getAnalysisSource(projectId, analysisId, selected.relativePath)
+    setSourceLoadingMore(false);
+    const activeCitation = citationTargetRef.current;
+    const initialLimit =
+      activeCitation && activeCitation.path === selectedRelativePath
+        ? Math.max(SOURCE_PAGE_SIZE, activeCitation.line + 40)
+        : SOURCE_PAGE_SIZE;
+    void getAnalysisSource(projectId, analysisId, selectedRelativePath, 1, initialLimit)
       .then((nextSource) => {
-        if (current) setSource(nextSource);
+        if (current && requestId === sourceRequestId.current) setSource(nextSource);
       })
       .catch((error: unknown) => {
-        if (!current) return;
+        if (!current || requestId !== sourceRequestId.current) return;
         const message =
           typeof error === 'string'
             ? error
@@ -288,13 +208,84 @@ export default function ArchitectureMap({
         );
       })
       .finally(() => {
-        if (current) setSourceLoading(false);
+        if (current && requestId === sourceRequestId.current) setSourceLoading(false);
       });
 
     return () => {
       current = false;
     };
-  }, [analysisId, projectId, selected]);
+  }, [analysisId, projectId, selectedRelativePath]);
+
+  // If a citation targets a line beyond the already-loaded window of the current file,
+  // append only the missing lines instead of reloading from line 1.
+  useEffect(() => {
+    if (
+      !citationTarget ||
+      !selectedRelativePath ||
+      citationTarget.path !== selectedRelativePath ||
+      !source ||
+      source.relativePath !== selectedRelativePath ||
+      !source.hasMore ||
+      source.lines.length >= citationTarget.line ||
+      sourceLoadingMore
+    ) {
+      return;
+    }
+    const requestId = sourceRequestId.current;
+    const nextStartLine = source.lines.length + 1;
+    const neededLines = Math.max(SOURCE_PAGE_SIZE, citationTarget.line - source.lines.length + 40);
+    setSourceLoadingMore(true);
+    void getAnalysisSource(projectId, analysisId, selectedRelativePath, nextStartLine, neededLines)
+      .then((nextPage) => {
+        if (requestId !== sourceRequestId.current) return;
+        setSource((current) => {
+          if (!current || current.relativePath !== nextPage.relativePath) return current;
+          if (current.lines.length >= nextStartLine) return current;
+          return {
+            ...nextPage,
+            startLine: current.startLine,
+            lines: [...current.lines, ...nextPage.lines],
+          };
+        });
+      })
+      .finally(() => {
+        if (requestId === sourceRequestId.current) setSourceLoadingMore(false);
+      });
+  }, [analysisId, citationTarget, projectId, selectedRelativePath, source, sourceLoadingMore]);
+
+  const loadMoreSourceLines = useCallback(() => {
+    if (!selected || !source || !source.hasMore || sourceLoadingMore) return;
+    const requestId = sourceRequestId.current;
+    const nextStartLine = source.lines.length + 1;
+    setSourceLoadingMore(true);
+    void getAnalysisSource(
+      projectId,
+      analysisId,
+      selected.relativePath,
+      nextStartLine,
+      SOURCE_PAGE_SIZE,
+    )
+      .then((nextPage) => {
+        if (requestId !== sourceRequestId.current) return;
+        setSource((current) => {
+          if (!current || current.relativePath !== nextPage.relativePath) return current;
+          if (current.lines.length >= nextStartLine) return current;
+          return {
+            ...nextPage,
+            startLine: current.startLine,
+            lines: [...current.lines, ...nextPage.lines],
+          };
+        });
+      })
+      .catch(() => {
+        if (requestId === sourceRequestId.current) {
+          setSourceError('More source lines could not be loaded.');
+        }
+      })
+      .finally(() => {
+        if (requestId === sourceRequestId.current) setSourceLoadingMore(false);
+      });
+  }, [analysisId, projectId, selected, source, sourceLoadingMore]);
 
   const activeGraph =
     selectedFolder && folderGraph
@@ -348,9 +339,7 @@ export default function ArchitectureMap({
     return folders;
   }, [focusedPaths]);
   // Node positions are stable while selection and relation highlighting change.
-  // Keep layout out of those frequent updates so React Flow only receives new
-  // visual state instead of recalculating the constellation on every click.
-  const layout = useMemo(
+  const layoutResult = useMemo(
     () =>
       layoutNodes(
         filteredFiles,
@@ -360,15 +349,31 @@ export default function ArchitectureMap({
       ),
     [filteredFiles, focusedPath, overviewHighlightPath, selectedFolder, showFolders],
   );
-  const nodes = useMemo(() => {
+  const halos = layoutResult.halos;
+  const highlightedEdgeEndpoints = useMemo(() => {
+    if (!highlightedRelation) return null;
+    for (const edge of activeGraph?.edges ?? []) {
+      if (dependencyRelationId(edge) === highlightedRelation) {
+        return { fromPath: edge.fromPath, toPath: edge.toPath, reExport: edge.reExport };
+      }
+    }
+    return null;
+  }, [activeGraph, highlightedRelation]);
+  const mapFocusContext = useMemo<MapFocusContext>(
+    () => ({
+      selectedPath: selected?.relativePath ?? focusedPath ?? overviewHighlightPath ?? null,
+      selectedFolder,
+      highlightedEdge: highlightedEdgeEndpoints,
+      viewMode: selectedFolder ? 'folder' : focusedPath ? 'file' : 'overview',
+    }),
+    [focusedPath, highlightedEdgeEndpoints, overviewHighlightPath, selected, selectedFolder],
+  );
+  useEffect(() => {
+    onFocusChange?.(mapFocusContext);
+  }, [mapFocusContext, onFocusChange]);
+  const nodes = useMemo<MapNode[]>(() => {
     const focusedFolderPaths = focusedFolders ?? new Set<string>();
-    const highlightedEdge = activeGraph?.edges.find(
-      (edge) => dependencyRelationId(edge) === highlightedRelation,
-    );
-    const highlightedPaths = highlightedEdge
-      ? [highlightedEdge.fromPath, highlightedEdge.toPath]
-      : [];
-    return layout
+    return layoutResult.nodes
       .filter((node) => (node.data.kind === 'file' ? showFiles : true))
       .map((node) => {
         const filePath = node.data.kind === 'file' ? node.data.file.relativePath : null;
@@ -380,84 +385,60 @@ export default function ArchitectureMap({
           node.data.kind === 'file'
             ? node.data.file.relativePath === (focusedPath ?? overviewHighlightPath)
             : node.data.path === selectedFolder;
-        const isHighlightedEndpoint = filePath !== null && highlightedPaths.includes(filePath);
-        const showOverviewLabel = Boolean(
-          overviewHighlightPath &&
-          filePath &&
-          (highlightedRelation ? isHighlightedEndpoint : isFocused),
-        );
-        const displayNode =
-          node.data.kind === 'folder'
-            ? node.data.path === selectedFolder && folderGraph
-              ? { ...node, data: { ...node.data, fileCount: folderGraph.totalNodes } }
-              : node
-            : {
-                ...node,
-                data: {
-                  ...node.data,
-                  compact: !focusedPath && !selectedFolder && !showOverviewLabel,
-                },
-              };
+        const isHighlightedEndpoint =
+          filePath !== null &&
+          highlightedEdgeEndpoints !== null &&
+          (filePath === highlightedEdgeEndpoints.fromPath ||
+            filePath === highlightedEdgeEndpoints.toPath);
         const isOverviewRelated = highlightedRelation ? isHighlightedEndpoint : isFocused;
-        return {
-          ...displayNode,
-          selected: isSelected,
-          zIndex: isSelected ? 100 : 10,
-          style: highlightedRelation
-            ? {
-                opacity: isHighlightedEndpoint ? 1 : 0.16,
-                transition: 'opacity 160ms ease',
-              }
-            : overviewHighlightPath
-              ? {
-                  opacity: isFocused ? 1 : 0.12,
-                  transition: 'opacity 160ms ease',
-                }
-              : undefined,
-          className: overviewHighlightPath
-            ? isOverviewRelated
-              ? 'is-focus-related'
-              : 'is-focus-unrelated'
+        const dimmed = highlightedRelation
+          ? !isHighlightedEndpoint
+          : overviewHighlightPath
+            ? !isOverviewRelated
             : focusedPath || selectedFolder
-              ? isFocused
-                ? 'is-focus-related'
-                : 'is-focus-unrelated'
-              : undefined,
-          ...(isSelected
-            ? {
-                className:
-                  displayNode.data.kind === 'folder'
-                    ? 'is-focus-related is-folder-selected'
-                    : 'is-focus-related is-focus-selected',
-              }
-            : {}),
+              ? !isFocused
+              : false;
+        const highlighted = Boolean(
+          isSelected || isHighlightedEndpoint || (overviewHighlightPath && isOverviewRelated),
+        );
+        const nextData =
+          node.data.kind === 'folder' && node.data.path === selectedFolder && folderGraph
+            ? { ...node.data, fileCount: folderGraph.totalNodes }
+            : node.data;
+        return {
+          ...node,
+          data: nextData,
+          selected: isSelected,
+          dimmed,
+          highlighted,
         };
       });
   }, [
     focusedFolders,
     focusedPath,
     focusedPaths,
-    activeGraph,
     folderGraph,
+    highlightedEdgeEndpoints,
     highlightedRelation,
     overviewHighlightPath,
-    layout,
+    layoutResult,
     selectedFolder,
     showFiles,
   ]);
   const nodesRef = useRef(nodes);
   nodesRef.current = nodes;
-  const nodeLayoutKey = nodes.map((node) => node.id).join('\0');
+  const nodeLayoutKey = useMemo(() => nodes.map((node) => node.id).join('\0'), [nodes]);
   useEffect(() => {
-    const flow = flowInstanceRef.current;
+    const canvas = canvasHandleRef.current;
     const currentNodes = nodesRef.current;
-    if (!flow || loading || currentNodes.length === 0) return;
+    if (!canvas || loading || currentNodes.length === 0) return;
     if (overviewHighlightPath && !focusedPath && !selectedFolder) return;
     const hasFocus = Boolean(focusedPath || selectedFolder);
-    void flow.fitView({
-      nodes: hasFocus ? currentNodes.map((node) => ({ id: node.id })) : undefined,
-      padding: hasFocus ? 0.2 : 0.12,
-      duration: 0,
+    canvas.fitView({
+      nodeIds: hasFocus ? currentNodes.map((node) => node.id) : undefined,
+      padding: hasFocus ? 0.18 : 0.1,
+      duration: 240,
+      maxZoom: hasFocus ? 1.5 : 1.25,
     });
   }, [focusedPath, loading, nodeLayoutKey, overviewHighlightPath, selectedFolder]);
   const folderCount = useMemo(
@@ -490,14 +471,8 @@ export default function ArchitectureMap({
     () => buildContainmentEdges(nodes, showContains, focusedFolders, focusedPaths),
     [nodes, showContains, focusedFolders, focusedPaths],
   );
-  const edges = useMemo<Edge[]>(() => {
-    const visibleContainmentEdges = highlightedRelation
-      ? containmentEdges.map((edge) => ({
-          ...edge,
-          style: { ...edge.style, opacity: 0.06 },
-        }))
-      : containmentEdges;
-    if (!showImports && !showReExports) return visibleContainmentEdges;
+  const rankedImportEdges = useMemo(() => {
+    if (!showImports && !showReExports) return [];
     const relations = new Map<string, AnalysisGraph['edges'][number]>();
     for (const edge of activeGraph?.edges ?? []) {
       if (edge.reExport ? !showReExports : !showImports) continue;
@@ -515,7 +490,6 @@ export default function ArchitectureMap({
     };
     const rankedRelations = [...relations.values()].sort((left, right) => {
       const selectedPriority = (edge: AnalysisGraph['edges'][number]) => {
-        if (dependencyRelationId(edge) === highlightedRelation) return 2;
         if (focusedPath && (edge.fromPath === focusedPath || edge.toPath === focusedPath)) {
           return 1;
         }
@@ -533,11 +507,31 @@ export default function ArchitectureMap({
       const rightScore = Math.max(connectionCount(right.fromPath), connectionCount(right.toPath));
       return rightScore - leftScore;
     });
-    const displayedRelations = rankedRelations.slice(
-      0,
-      focusedPath ? FOCUSED_EDGE_LIMIT : OVERVIEW_EDGE_LIMIT,
-    );
-    const importEdges: Edge[] = displayedRelations.map((edge) => {
+    const edgeLimit = focusedPath
+      ? FOCUSED_EDGE_LIMIT
+      : isSmallMap
+        ? SMALL_OVERVIEW_EDGE_LIMIT
+        : OVERVIEW_EDGE_LIMIT;
+    return rankedRelations.slice(0, edgeLimit);
+  }, [
+    activeGraph,
+    filesByPath,
+    focusedPath,
+    isSmallMap,
+    overviewHighlightPath,
+    showImports,
+    showReExports,
+    visiblePaths,
+  ]);
+  const edges = useMemo<MapEdge[]>(() => {
+    const visibleContainmentEdges = highlightedRelation
+      ? containmentEdges.map((edge) => ({
+          ...edge,
+          opacity: 0.04,
+        }))
+      : containmentEdges;
+    if (rankedImportEdges.length === 0) return visibleContainmentEdges;
+    const importEdges: MapEdge[] = rankedImportEdges.map((edge) => {
       const isConnectedToOverviewFocus =
         Boolean(overviewHighlightPath) &&
         (edge.fromPath === overviewHighlightPath || edge.toPath === overviewHighlightPath);
@@ -551,51 +545,32 @@ export default function ArchitectureMap({
         id: relationId,
         source: fileNodeId(edge.fromPath),
         target: fileNodeId(edge.toPath),
-        type: 'default',
-        zIndex: 0,
-        markerEnd: {
-          type: MarkerType.ArrowClosed,
-          color,
-          width: isSelectedRelation ? 18 : isFocused ? 16 : 13,
-          height: isSelectedRelation ? 18 : isFocused ? 16 : 13,
-          strokeWidth: isSelectedRelation ? 2 : 1.6,
-        },
-        style: {
-          stroke: color,
-          strokeWidth: isSelectedRelation ? 3.2 : isFocused ? 2.4 : 1.1,
-          opacity: isSelectedRelation
-            ? 1
-            : isDimmed
-              ? 0.045
-              : overviewHighlightPath
-                ? isConnectedToOverviewFocus
-                  ? 0.98
-                  : 0.055
-                : isFocused
-                  ? 0.65
-                  : 0.32,
-        },
-        className: isSelectedRelation ? 'is-selected-relation' : undefined,
+        kind: edge.reExport ? 'reexport' : 'import',
+        color,
+        width: isSelectedRelation ? 2.6 : isFocused ? 1.8 : 0.95,
+        opacity: isSelectedRelation
+          ? 0.98
+          : isDimmed
+            ? 0.04
+            : overviewHighlightPath
+              ? isConnectedToOverviewFocus
+                ? 0.92
+                : 0.045
+              : isFocused
+                ? 0.68
+                : 0.22,
+        directed: true,
+        highlighted: isSelectedRelation || isConnectedToOverviewFocus,
       };
     });
-    const edgeLimit = focusedPath
-      ? FOCUSED_EDGE_LIMIT
-      : isSmallMap
-        ? SMALL_OVERVIEW_EDGE_LIMIT
-        : OVERVIEW_EDGE_LIMIT;
-    return [...importEdges.slice(0, edgeLimit), ...visibleContainmentEdges];
+    return [...visibleContainmentEdges, ...importEdges];
   }, [
-    activeGraph,
     containmentEdges,
-    filesByPath,
     focusedPath,
     highlightedRelation,
-    isSmallMap,
     overviewHighlightPath,
+    rankedImportEdges,
     selectedFolder,
-    showImports,
-    showReExports,
-    visiblePaths,
   ]);
   const graphEdgesByPath = useMemo(() => {
     const index = new Map<
@@ -777,17 +752,17 @@ export default function ArchitectureMap({
       clearHighlightedRelation();
       return;
     }
-    const flow = flowInstanceRef.current;
-    if (!highlightedRelation) relationStartViewport.current = flow?.getViewport() ?? null;
+    const canvas = canvasHandleRef.current;
+    if (!highlightedRelation) relationStartViewport.current = canvas?.getViewport() ?? null;
     setHighlightedRelation(relationId);
     if (edge.reExport) setShowReExports(true);
     else setShowImports(true);
     setWorkspacePane('map');
-    void flow?.fitView({
-      nodes: [{ id: fileNodeId(edge.fromPath) }, { id: fileNodeId(edge.toPath) }],
-      padding: 0.45,
-      duration: 280,
-      maxZoom: 1.35,
+    canvas?.fitView({
+      nodeIds: [fileNodeId(edge.fromPath), fileNodeId(edge.toPath)],
+      padding: 0.32,
+      duration: 240,
+      maxZoom: 1.5,
     });
   };
 
@@ -796,13 +771,13 @@ export default function ArchitectureMap({
     const previousViewport = relationStartViewport.current;
     relationStartViewport.current = null;
     if (previousViewport) {
-      void flowInstanceRef.current?.setViewport(previousViewport, { duration: 240 });
+      canvasHandleRef.current?.setViewport(previousViewport, 220);
     }
   };
 
   return (
     <section
-      className="flex h-full min-h-0 flex-col overflow-hidden"
+      className="flex h-full min-h-0 flex-1 flex-col overflow-hidden"
       aria-label="Dependency map workspace"
     >
       {headerSearchTarget &&
@@ -815,11 +790,11 @@ export default function ArchitectureMap({
             <label className="sr-only" htmlFor="map-file-search">
               Search files and map nodes
             </label>
-            <div className="flex min-w-0 flex-1 items-center gap-2 rounded-md border border-border bg-card px-3 focus-within:border-muted-foreground">
-              <SearchIcon className="h-4 w-4 shrink-0 text-muted-foreground" />
+            <div className="flex min-w-0 flex-1 items-center gap-2 rounded-md border border-border bg-card px-2.5 focus-within:border-border-strong">
+              <SearchIcon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
               <input
                 id="map-file-search"
-                className="min-w-0 flex-1 bg-transparent py-2 text-sm outline-none placeholder:text-muted-foreground"
+                className="min-w-0 flex-1 bg-transparent py-1.5 text-xs outline-none placeholder:text-muted-foreground"
                 value={query}
                 onChange={(event) => {
                   searchRequestId.current += 1;
@@ -887,7 +862,7 @@ export default function ArchitectureMap({
         <aside
           className={`relative ${workspacePane === 'files' ? 'flex' : 'hidden xl:flex'} ${explorerCollapsed ? 'xl:invisible' : ''} h-full min-h-0 min-w-0 flex-col overflow-hidden border-r border-border bg-card`}
         >
-          <div className="border-b border-border p-3">
+          <div className="flex h-9 shrink-0 items-center justify-between border-b border-border bg-card-subtle px-2.5">
             <div className="flex gap-1" role="tablist" aria-label="Graph sidebar">
               {(['explorer', 'filters'] as const).map((tab) => (
                 <button
@@ -896,24 +871,24 @@ export default function ArchitectureMap({
                   aria-selected={explorerTab === tab}
                   type="button"
                   onClick={() => setExplorerTab(tab)}
-                  className={`rounded px-3 py-2 text-sm font-medium capitalize ${explorerTab === tab ? 'bg-background text-foreground ring-1 ring-border' : 'text-muted-foreground hover:text-foreground'}`}
+                  className={`rounded px-2 py-1 text-xs font-medium capitalize transition-colors ${explorerTab === tab ? 'bg-card text-foreground' : 'text-muted-foreground hover:text-foreground'}`}
                 >
                   {tab}
                 </button>
               ))}
-              <button
-                aria-label="Collapse explorer panel"
-                className="ml-auto rounded px-2 py-1 text-sm text-muted-foreground hover:bg-background hover:text-foreground"
-                title="Collapse explorer"
-                type="button"
-                onClick={() => {
-                  setExplorerCollapsed(true);
-                  setWorkspacePane('map');
-                }}
-              >
-                <ChevronIcon direction="left" className="h-4 w-4" />
-              </button>
             </div>
+            <button
+              aria-label="Collapse explorer panel"
+              className="rounded p-1 text-muted-foreground hover:bg-card hover:text-foreground"
+              title="Collapse explorer"
+              type="button"
+              onClick={() => {
+                setExplorerCollapsed(true);
+                setWorkspacePane('map');
+              }}
+            >
+              <ChevronIcon direction="left" className="h-3.5 w-3.5" />
+            </button>
           </div>
 
           {explorerTab === 'filters' ? (
@@ -1058,12 +1033,9 @@ export default function ArchitectureMap({
                 />
               </label>
               <div className="mt-4 border-t border-border pt-4">
-                <h4 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">
+                <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                   Focus depth
                 </h4>
-                <p className="mt-1 text-xs text-muted-foreground">
-                  All shows up to 500 reachable files. Hop limits keep the view focused.
-                </p>
                 <div className="mt-2 grid grid-cols-3 gap-1">
                   {([0, 1, 2, 3, 5] as const).map((depth) => (
                     <button
@@ -1081,61 +1053,24 @@ export default function ArchitectureMap({
                     </button>
                   ))}
                 </div>
-                <button
-                  type="button"
-                  aria-pressed={!focusedPath}
-                  onClick={showOverview}
-                  className={`mt-2 rounded px-3 py-2 text-sm ${!focusedPath ? 'bg-background text-foreground ring-1 ring-border' : 'text-muted-foreground hover:bg-background'}`}
-                >
-                  Overview
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={Boolean(focusedPath)}
-                  disabled={!selected}
-                  onClick={() => selected && chooseFile(selected.relativePath, selected.language)}
-                  className={`ml-1 rounded px-3 py-2 text-sm ${focusedPath ? 'bg-background text-foreground ring-1 ring-border' : 'text-muted-foreground hover:bg-background disabled:opacity-40'}`}
-                >
-                  Direct links
-                </button>
-              </div>
-              <div className="mt-4 border-t border-border pt-4">
-                <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                  Color legend
-                </h4>
-                <div className="mt-2 grid grid-cols-2 gap-x-2 gap-y-2 text-xs text-muted-foreground">
-                  <span className="flex items-center gap-2">
-                    <i
-                      className="h-0.5 w-4 rounded-full"
-                      style={{ backgroundColor: mapPalette.importEdge }}
-                    />
-                    Imports
-                  </span>
-                  <span className="flex items-center gap-2">
-                    <i
-                      className="h-0.5 w-4 rounded-full"
-                      style={{ backgroundColor: mapPalette.reExportEdge }}
-                    />
-                    Re-exports
-                  </span>
-                  <span className="flex items-center gap-2">
-                    <i
-                      className="h-0.5 w-4 rounded-full"
-                      style={{ backgroundColor: mapPalette.folderEdge }}
-                    />
-                    Contains
-                  </span>
-                  <span className="flex items-center gap-2">
-                    <i className="h-2 w-2 rounded-full bg-sky-400" />
-                    Files
-                  </span>
-                  <span className="flex items-center gap-2">
-                    <i
-                      className="h-2 w-2 rounded-sm border"
-                      style={{ borderColor: mapPalette.folder }}
-                    />
-                    Folders
-                  </span>
+                <div className="mt-2 flex gap-1.5">
+                  <button
+                    type="button"
+                    aria-pressed={!focusedPath}
+                    onClick={showOverview}
+                    className={`rounded px-2.5 py-1.5 text-xs ${!focusedPath ? 'bg-background text-foreground ring-1 ring-border' : 'text-muted-foreground hover:bg-background'}`}
+                  >
+                    Overview
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={Boolean(focusedPath)}
+                    disabled={!selected}
+                    onClick={() => selected && chooseFile(selected.relativePath, selected.language)}
+                    className={`rounded px-2.5 py-1.5 text-xs ${focusedPath ? 'bg-background text-foreground ring-1 ring-border' : 'text-muted-foreground hover:bg-background disabled:opacity-40'}`}
+                  >
+                    Direct links
+                  </button>
                 </div>
               </div>
             </div>
@@ -1160,8 +1095,9 @@ export default function ArchitectureMap({
                           <span className="block truncate font-mono text-xs">
                             {file.relativePath}
                           </span>
-                          <span className="mt-1 block text-[11px] text-muted-foreground">
-                            {file.language} | {formatBytes(file.sizeBytes)}
+                          <span className="mt-1 flex items-center gap-2 text-[11px] text-muted-foreground">
+                            <span>{file.language === 'typescript' ? 'TS' : 'JS'}</span>
+                            <span className="tabular-nums">{formatBytes(file.sizeBytes)}</span>
                           </span>
                         </button>
                       </li>
@@ -1189,9 +1125,9 @@ export default function ArchitectureMap({
                   </div>
                   {explorerGroups.map((group) => (
                     <details className="group" key={group.name} open>
-                      <summary className="flex cursor-pointer list-none items-center justify-between rounded px-2 py-2 text-sm font-medium hover:bg-background">
+                      <summary className="flex cursor-pointer list-none items-center justify-between rounded px-2 py-1.5 text-xs font-medium text-foreground hover:bg-background">
                         <span className="min-w-0 truncate">{group.name}</span>
-                        <span className="ml-2 tabular-nums text-muted-foreground">
+                        <span className="ml-2 text-[11px] tabular-nums text-muted-foreground">
                           {group.files.length}
                         </span>
                       </summary>
@@ -1205,7 +1141,7 @@ export default function ArchitectureMap({
                                 chooseFile(file.relativePath, file.language);
                                 setWorkspacePane('details');
                               }}
-                              className={`flex w-full items-center gap-2 rounded px-2 py-2 text-left text-xs hover:bg-background ${focusedPath === file.relativePath ? 'bg-background text-foreground' : 'text-muted-foreground'}`}
+                              className={`flex w-full items-center gap-2 rounded px-2 py-1 text-left text-xs hover:bg-background ${focusedPath === file.relativePath ? 'bg-background text-foreground' : 'text-muted-foreground'}`}
                               title={file.relativePath}
                             >
                               <span
@@ -1260,12 +1196,11 @@ export default function ArchitectureMap({
                   : null
               }
               source={source}
-              sourceLines={sourceLines}
               sourceLoading={sourceLoading}
+              sourceLoadingMore={sourceLoadingMore}
               sourceError={sourceError}
               outgoingEdges={outgoingEdges}
-              visibleLineCount={visibleLineCount}
-              onShowMore={() => setVisibleLineCount((count) => count + 180)}
+              onShowMore={loadMoreSourceLines}
               onCollapse={() => setInspectorCollapsed(true)}
             />
           )}
@@ -1275,8 +1210,8 @@ export default function ArchitectureMap({
         <div
           className={`${workspacePane === 'map' ? 'flex' : 'hidden xl:flex'} h-full min-h-0 min-w-0 flex-col overflow-hidden bg-background`}
         >
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-2.5">
-            <div className="flex items-center gap-3 text-xs text-muted-foreground">
+          <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-border bg-card-subtle px-3">
+            <div className="flex items-center gap-3 text-xs tabular-nums text-muted-foreground">
               <span>
                 {filteredFiles.length.toLocaleString()}
                 {selectedFolder && folderGraph
@@ -1287,17 +1222,10 @@ export default function ArchitectureMap({
                       filteredFiles.length < graph.totalNodes
                     ? ` of ${graph.totalNodes.toLocaleString()}`
                     : ''}{' '}
-                {selectedFolder ? 'files in folder' : 'files'}
-                {!overviewHighlightPath && ` | ${folderCount.toLocaleString()} folders`}
-                {!focusedPath &&
-                  !selectedFolder &&
-                  graph &&
-                  graph.totalNodes > filteredFiles.length && (
-                    <span className="ml-2">Overview limited for performance</span>
-                  )}
+                files
               </span>
-              <span className="text-border">/</span>
-              <span>{edges.length.toLocaleString()} file links shown</span>
+              {!overviewHighlightPath && <span>{folderCount.toLocaleString()} folders</span>}
+              <span>{edges.length.toLocaleString()} links</span>
             </div>
             <div className="flex items-center gap-1">
               {(focusedPath || selectedFolder || overviewHighlightPath) && (
@@ -1327,18 +1255,6 @@ export default function ArchitectureMap({
                   Code
                 </button>
               )}
-              <button
-                type="button"
-                onClick={() => {
-                  setWorkspacePane('ai');
-                  setDetailsCollapsed(false);
-                }}
-                className="rounded border border-border px-2 py-1 text-xs hover:bg-card"
-                aria-label="Open AI panel"
-                title="Open AI panel"
-              >
-                AI
-              </button>
               {detailsCollapsed && (
                 <button
                   type="button"
@@ -1357,21 +1273,18 @@ export default function ArchitectureMap({
           >
             {(focusedPath || selectedFolder || overviewHighlightPath) && (
               <div
-                className="absolute left-3 top-3 z-20 flex max-w-[calc(100%-1.5rem)] items-center gap-2 rounded-md border border-sky-800/70 bg-[#101c2b]/95 px-3 py-2 text-sm shadow-lg backdrop-blur-sm"
+                className="absolute left-3 top-3 z-20 flex max-w-[calc(100%-1.5rem)] items-center gap-2 rounded-md border border-border-strong bg-card/95 px-2.5 py-1.5 text-xs shadow-md"
                 role="status"
                 aria-live="polite"
               >
-                <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full bg-sky-300" />
-                <span className="min-w-0 truncate font-medium">
+                <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent" />
+                <span className="min-w-0 truncate font-medium text-foreground">
                   {selectedFolder
                     ? `${selectedFolder.split('/').at(-1)}/`
                     : (focusedPath ?? overviewHighlightPath)?.split('/').at(-1)}
                 </span>
-                <span className="shrink-0 text-xs text-muted-foreground">
-                  {selectedFolder ? 'Folder' : 'File'}
-                </span>
                 <button
-                  className="ml-1 shrink-0 border-l border-border/70 pl-2 text-xs text-sky-200 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-300"
+                  className="ml-1 shrink-0 border-l border-border pl-2 text-[11px] text-muted-foreground hover:text-foreground"
                   type="button"
                   onClick={showOverview}
                   aria-label="Clear selected node"
@@ -1397,29 +1310,12 @@ export default function ArchitectureMap({
                     : 'This scan contains no supported source files to display.'}
               </div>
             ) : (
-              <ReactFlow<MapNode, Edge>
+              <GraphCanvas
+                ref={canvasHandleRef}
                 nodes={nodes}
                 edges={edges}
-                nodeTypes={nodeTypes}
-                minZoom={0.02}
-                maxZoom={2.4}
-                nodesDraggable={false}
-                nodesConnectable={false}
-                elementsSelectable
-                selectionOnDrag={false}
-                selectNodesOnDrag={false}
-                panOnDrag={[0]}
-                edgesFocusable={false}
-                edgesReconnectable={false}
-                onlyRenderVisibleElements
-                onInit={(flow) => {
-                  flowInstanceRef.current = flow;
-                  setGraphZoomMode(flow.getViewport().zoom);
-                }}
-                onMove={(_, viewport) => {
-                  setGraphZoomMode(viewport.zoom);
-                }}
-                onNodeClick={(_, node) => {
+                halos={halos}
+                onNodeClick={(node) => {
                   if (node.data.kind === 'file') {
                     const clickedPath = node.data.file.relativePath;
                     if (focusedPath) {
@@ -1427,11 +1323,10 @@ export default function ArchitectureMap({
                         clearHighlightedRelation();
                         return;
                       }
-                      const connectingEdge = activeGraph?.edges.find(
-                        (edge) =>
-                          (edge.fromPath === focusedPath && edge.toPath === clickedPath) ||
-                          (edge.fromPath === clickedPath && edge.toPath === focusedPath),
-                      );
+                      const focusedEdges = graphEdgesByPath.get(focusedPath);
+                      const connectingEdge =
+                        focusedEdges?.outgoing.find((edge) => edge.toPath === clickedPath) ??
+                        focusedEdges?.incoming.find((edge) => edge.fromPath === clickedPath);
                       if (connectingEdge) {
                         const relationId = dependencyRelationId(connectingEdge);
                         if (highlightedRelation === relationId) {
@@ -1451,7 +1346,7 @@ export default function ArchitectureMap({
                     }
                   }
                 }}
-                onNodeDoubleClick={(_, node) => {
+                onNodeDoubleClick={(node) => {
                   if (focusedPath) return;
                   if (node.data.kind === 'file') {
                     chooseFile(node.data.file.relativePath, node.data.file.language);
@@ -1460,10 +1355,7 @@ export default function ArchitectureMap({
                   }
                 }}
                 onPaneClick={clearHighlightedRelation}
-                proOptions={{ hideAttribution: true }}
-              >
-                <Controls showInteractive={false} />
-              </ReactFlow>
+              />
             )}
           </div>
         </div>
@@ -1471,10 +1363,10 @@ export default function ArchitectureMap({
         <aside
           className={`relative ${workspacePane === 'details' || workspacePane === 'ai' ? 'flex' : 'hidden xl:flex'} ${detailsCollapsed ? 'xl:invisible' : ''} h-full min-h-0 min-w-0 flex-col overflow-hidden border-l border-border bg-card`}
         >
-          <div className="flex min-h-11 items-center justify-between border-b border-border px-3">
+          <div className="flex h-9 shrink-0 items-center justify-between border-b border-border bg-card-subtle px-2.5">
             <div className="flex items-center gap-1" role="tablist" aria-label="Map side panel">
               <button
-                className={`rounded px-2 py-1 text-sm ${workspacePane !== 'ai' ? 'bg-background font-semibold text-foreground' : 'text-muted-foreground hover:text-foreground'}`}
+                className={`rounded px-2 py-1 text-xs font-medium transition-colors ${workspacePane !== 'ai' ? 'bg-card text-foreground' : 'text-muted-foreground hover:text-foreground'}`}
                 type="button"
                 role="tab"
                 aria-selected={workspacePane !== 'ai'}
@@ -1483,7 +1375,7 @@ export default function ArchitectureMap({
                 Details
               </button>
               <button
-                className={`rounded px-2 py-1 text-sm ${workspacePane === 'ai' ? 'bg-background font-semibold text-foreground' : 'text-muted-foreground hover:text-foreground'}`}
+                className={`rounded px-2 py-1 text-xs font-medium transition-colors ${workspacePane === 'ai' ? 'bg-card text-foreground' : 'text-muted-foreground hover:text-foreground'}`}
                 type="button"
                 role="tab"
                 aria-selected={workspacePane === 'ai'}
@@ -1494,7 +1386,7 @@ export default function ArchitectureMap({
             </div>
             <button
               aria-label="Collapse details panel"
-              className="rounded px-2 py-1 text-sm text-muted-foreground hover:bg-background hover:text-foreground"
+              className="rounded p-1 text-muted-foreground hover:bg-card hover:text-foreground"
               title="Collapse details"
               type="button"
               onClick={() => {
@@ -1502,17 +1394,34 @@ export default function ArchitectureMap({
                 setWorkspacePane('map');
               }}
             >
-              <ChevronIcon direction="right" className="h-4 w-4" />
+              <ChevronIcon direction="right" className="h-3.5 w-3.5" />
             </button>
           </div>
           <div className="min-h-0 flex-1 overflow-auto">
             {workspacePane === 'ai' ? (
               <div role="tabpanel" aria-label="AI assistant" className="h-full">
-                <AIWorkspace
-                  projectId={projectId}
-                  analysisId={analysisId}
-                  mapSelectedPath={selected?.relativePath ?? null}
-                />
+                <Suspense
+                  fallback={
+                    <p className="p-4 text-xs text-muted-foreground" role="status">
+                      Loading Architecture AI…
+                    </p>
+                  }
+                >
+                  <AIWorkspace
+                    projectId={projectId}
+                    analysisId={analysisId}
+                    mapSelectedPath={selected?.relativePath ?? null}
+                    mapFocus={mapFocusContext}
+                    layout="compact"
+                    onSelectCitation={(path, line) => {
+                      setInspectorCollapsed(false);
+                      if (selected?.relativePath !== path) {
+                        chooseFile(path);
+                      }
+                      setCitationTarget({ path, line });
+                    }}
+                  />
+                </Suspense>
               </div>
             ) : (
               <div role="tabpanel" aria-label="Details" className="space-y-2 overflow-auto p-2">
@@ -1569,7 +1478,7 @@ export default function ArchitectureMap({
                           ? selected.relativePath.slice(0, selected.relativePath.lastIndexOf('/'))
                           : 'Project root'}
                       </p>
-                      <p className="mt-2 inline-flex items-center gap-2 text-sm text-muted-foreground">
+                      <p className="mt-2 inline-flex items-center gap-2 text-xs text-muted-foreground">
                         <span
                           className="h-2 w-2 rounded-full"
                           style={{
@@ -1580,10 +1489,9 @@ export default function ArchitectureMap({
                           }}
                         />
                         <span className="capitalize">{selected.language}</span>
-                        <span aria-hidden="true">|</span>
-                        {formatBytes(selected.sizeBytes)}
+                        <span className="tabular-nums">{formatBytes(selected.sizeBytes)}</span>
                       </p>
-                      <dl className="mt-3 space-y-2 border-t border-border pt-3 text-sm">
+                      <dl className="mt-3 space-y-2 border-t border-border pt-3 text-xs">
                         <MapCount label="Source lines" value={source?.lineCount ?? 0} />
                         <MapCount label="Imported by" value={selected.inDegree} />
                         <MapCount label="Imports" value={selected.outDegree} />
@@ -1621,12 +1529,11 @@ export default function ArchitectureMap({
                                 : null
                             }
                             source={source}
-                            sourceLines={sourceLines}
                             sourceLoading={sourceLoading}
+                            sourceLoadingMore={sourceLoadingMore}
                             sourceError={sourceError}
                             outgoingEdges={outgoingEdges}
-                            visibleLineCount={visibleLineCount}
-                            onShowMore={() => setVisibleLineCount((count) => count + 180)}
+                            onShowMore={loadMoreSourceLines}
                           />
                         </div>
                       </details>
@@ -1637,45 +1544,6 @@ export default function ArchitectureMap({
                     </p>
                   )}
                 </section>
-
-                <details className="rounded-md border border-border bg-card p-3">
-                  <summary className="cursor-pointer text-sm font-medium">Legend</summary>
-                  <ul className="mt-3 space-y-2 text-sm">
-                    <li className="flex items-center gap-2">
-                      <span
-                        className="h-2.5 w-2.5 rounded-full"
-                        style={{ backgroundColor: mapPalette.typescript }}
-                      />{' '}
-                      TypeScript file
-                    </li>
-                    <li className="flex items-center gap-2">
-                      <span
-                        className="h-2.5 w-2.5 rounded-full"
-                        style={{ backgroundColor: mapPalette.javascript }}
-                      />{' '}
-                      JavaScript file
-                    </li>
-                    <li className="flex items-center gap-2">
-                      <span
-                        className="h-2.5 w-2.5 rounded-sm border"
-                        style={{ borderColor: mapPalette.folder }}
-                      />{' '}
-                      Folder
-                    </li>
-                  </ul>
-                  <p className="mt-3 text-xs leading-5 text-muted-foreground">
-                    Arrows point from an importing file to the file it uses.
-                  </p>
-                </details>
-
-                <details className="rounded-md border border-border bg-card p-3">
-                  <summary className="cursor-pointer text-sm font-medium">About the map</summary>
-                  <p className="mt-3 text-sm leading-5 text-muted-foreground">
-                    Lines show local imports resolved during the scan. External packages and
-                    unresolved paths are not shown. Click a file to highlight its connections;
-                    double-click it to open its focused view.
-                  </p>
-                </details>
               </div>
             )}
           </div>

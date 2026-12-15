@@ -68,10 +68,20 @@ export interface AnalysisGraph {
   focusPath: string | null;
 }
 
+export type HighlightedTokenTuple = [kindCode: number, text: string];
+
+export interface HighlightedSourceLine {
+  lineNumber: number;
+  isImportOrExport: boolean;
+  tokens: HighlightedTokenTuple[];
+}
+
 export interface AnalysisSource {
   relativePath: string;
-  content: string;
   lineCount: number;
+  startLine: number;
+  hasMore: boolean;
+  lines: HighlightedSourceLine[];
 }
 
 export interface AnalysisSummary {
@@ -192,6 +202,14 @@ export function getAnalysisSource(
   projectId: string,
   analysisId: string,
   relativePath: string,
+  startLine = 1,
+  lineLimit = 180,
 ): Promise<AnalysisSource> {
-  return invoke<AnalysisSource>('get_analysis_source', { projectId, analysisId, relativePath });
+  return invoke<AnalysisSource>('get_analysis_source', {
+    projectId,
+    analysisId,
+    relativePath,
+    startLine,
+    lineLimit,
+  });
 }

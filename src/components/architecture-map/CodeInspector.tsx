@@ -1,78 +1,109 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import type { AnalysisGraph, AnalysisGraphNode, AnalysisSource } from '@/lib/analysis';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import type {
+  AnalysisGraph,
+  AnalysisGraphNode,
+  AnalysisSource,
+  HighlightedSourceLine,
+} from '@/lib/analysis';
+import { formatBytes } from '@/lib/format';
 import { dependencyRelationId } from './graph-model';
 import { ChevronIcon } from './Icons';
-import { highlightCodeLines } from './syntax-highlight';
+import { tokenClassName } from './syntax-highlight';
+
+const CodeLineRow = memo(function CodeLineRow({
+  line,
+  isImport,
+  isCitation,
+  citationRef,
+}: {
+  line: HighlightedSourceLine;
+  isImport: boolean;
+  isCitation: boolean;
+  citationRef?: React.RefObject<HTMLLIElement | null>;
+}) {
+  return (
+    <li
+      ref={citationRef}
+      className={`grid grid-cols-[2.75rem_minmax(0,1fr)] gap-2 border-l-2 pr-4 ${isCitation ? 'border-amber-300 bg-amber-950/50' : isImport ? 'border-sky-500 bg-[#0d1a27]' : 'border-transparent'}`}
+    >
+      <span className="select-none text-right text-[#737373]">{line.lineNumber}</span>
+      <code className="whitespace-pre text-[#d4d4d4]">
+        {line.tokens.map(([kindCode, text], tokenIndex) => (
+          <span className={tokenClassName(kindCode)} key={tokenIndex}>
+            {text}
+          </span>
+        ))}
+        {line.tokens.length === 0 ? ' ' : null}
+      </code>
+    </li>
+  );
+});
 
 export function CodeInspector({
   selected,
   citationLine,
   source,
-  sourceLines,
   sourceLoading,
+  sourceLoadingMore,
   sourceError,
   outgoingEdges,
-  visibleLineCount,
   onShowMore,
   onCollapse,
 }: {
   selected: AnalysisGraphNode | null;
   citationLine?: number | null;
   source: AnalysisSource | null;
-  sourceLines: string[];
   sourceLoading: boolean;
+  sourceLoadingMore: boolean;
   sourceError: string | null;
   outgoingEdges: AnalysisGraph['edges'];
-  visibleLineCount: number;
   onShowMore: () => void;
   onCollapse?: () => void;
 }) {
   const citationRef = useRef<HTMLLIElement | null>(null);
-  const visibleLines = useMemo(
-    () => sourceLines.slice(0, visibleLineCount),
-    [sourceLines, visibleLineCount],
+  const importLines = useMemo(
+    () => new Set(outgoingEdges.map((edge) => edge.line)),
+    [outgoingEdges],
   );
-  const highlightedLines = useMemo(() => highlightCodeLines(visibleLines), [visibleLines]);
-  const importLines = new Set(outgoingEdges.map((edge) => edge.line));
+  const renderedLineCount = source?.lines.length ?? 0;
 
   useEffect(() => {
     if (citationLine) citationRef.current?.scrollIntoView({ block: 'center' });
-  }, [citationLine, selected, source, visibleLines.length]);
+  }, [citationLine, selected, source, renderedLineCount]);
 
   return (
-    <section className="flex h-full min-h-0 flex-col bg-black" aria-label="Code inspector">
-      <header className="flex min-h-11 items-center justify-between gap-2 border-b border-[#222] bg-black px-3 pr-4">
-        <h4 className="text-sm font-semibold">Code inspector</h4>
-        <div className="flex items-center gap-2">
+    <section className="flex h-full min-h-0 flex-col bg-card-subtle" aria-label="Code inspector">
+      <header className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-border bg-card-subtle px-3">
+        <h4 className="text-xs font-medium text-muted-foreground">Code</h4>
+        <div className="flex items-center gap-1.5">
           {selected && (
-            <span className="rounded bg-[#111] px-2 py-1 text-[11px] uppercase tracking-wide text-muted-foreground">
+            <span className="rounded bg-card px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
               {selected.language === 'typescript' ? 'TS' : 'JS'}
             </span>
           )}
           {onCollapse && (
             <button
-              className="rounded px-2 py-1 text-xs text-muted-foreground hover:bg-background hover:text-foreground"
+              className="rounded p-1 text-muted-foreground hover:bg-card hover:text-foreground"
               type="button"
               aria-label="Collapse code inspector"
               title="Collapse code inspector"
               onClick={onCollapse}
             >
-              <ChevronIcon direction="left" className="h-4 w-4" />
+              <ChevronIcon direction="left" className="h-3.5 w-3.5" />
             </button>
           )}
         </div>
       </header>
       {selected ? (
         <>
-          <div className="border-b border-[#222] bg-black px-3 py-2">
+          <div className="border-b border-border bg-card-subtle px-3 py-2">
             <p className="truncate font-mono text-sm font-medium" title={selected.relativePath}>
               {selected.relativePath}
             </p>
-            <p className="mt-1 text-xs text-muted-foreground">
+            <p className="mt-0.5 text-xs tabular-nums text-muted-foreground">
               {source
                 ? `${source.lineCount.toLocaleString()} lines`
                 : formatBytes(selected.sizeBytes)}
-              {' | '}Current file; it may differ from the saved scan
             </p>
           </div>
           {sourceLoading ? (
@@ -88,47 +119,36 @@ export function CodeInspector({
             </p>
           ) : source ? (
             <>
-              <div className="min-h-0 flex-1 overflow-auto overscroll-contain bg-black">
+              <div className="min-h-0 flex-1 overflow-auto overscroll-contain bg-card-subtle">
                 <ol className="min-w-max py-2 font-mono text-[13px] leading-6">
-                  {visibleLines.map((line, index) => {
-                    const lineNumber = index + 1;
-                    const isImport =
-                      importLines.has(lineNumber) && /^(import|export)\b/.test(line.trim());
-                    const isCitation = citationLine === lineNumber;
+                  {source.lines.map((line) => {
+                    const isImport = line.isImportOrExport && importLines.has(line.lineNumber);
+                    const isCitation = citationLine === line.lineNumber;
                     return (
-                      <li
-                        ref={isCitation ? citationRef : undefined}
-                        className={`grid grid-cols-[2.75rem_minmax(0,1fr)] gap-2 border-l-2 pr-4 ${isCitation ? 'border-amber-300 bg-amber-950/50' : isImport ? 'border-sky-500 bg-[#0d1a27]' : 'border-transparent'}`}
-                        key={lineNumber}
-                      >
-                        <span className="select-none text-right text-[#737373]">{lineNumber}</span>
-                        <code className="whitespace-pre text-[#d4d4d4]">
-                          {highlightedLines[index]?.map((token, tokenIndex) => (
-                            <span
-                              className={`code-token-${token.kind}`}
-                              key={`${lineNumber}:${tokenIndex}`}
-                            >
-                              {token.text}
-                            </span>
-                          ))}
-                          {line.length === 0 ? ' ' : null}
-                        </code>
-                      </li>
+                      <CodeLineRow
+                        key={line.lineNumber}
+                        line={line}
+                        isImport={isImport}
+                        isCitation={isCitation}
+                        citationRef={isCitation ? citationRef : undefined}
+                      />
                     );
                   })}
                 </ol>
               </div>
-              {sourceLines.length > visibleLines.length && (
+              {source.hasMore && (
                 <button
-                  className="border-t border-border px-3 py-2 text-left text-sm text-muted-foreground hover:bg-background hover:text-foreground"
+                  className="border-t border-border px-3 py-2 text-left text-sm text-muted-foreground hover:bg-background hover:text-foreground disabled:opacity-50"
                   type="button"
+                  disabled={sourceLoadingMore}
                   onClick={onShowMore}
                 >
-                  Show next lines ({visibleLines.length.toLocaleString()} of{' '}
-                  {source.lineCount.toLocaleString()})
+                  {sourceLoadingMore
+                    ? 'Loading next lines…'
+                    : `Show next lines (${source.lines.length.toLocaleString()} of ${source.lineCount.toLocaleString()})`}
                 </button>
               )}
-              <p className="border-t border-[#222] bg-black px-3 py-2 text-xs text-muted-foreground">
+              <p className="border-t border-border bg-card px-3 py-2 text-xs text-muted-foreground">
                 Highlighted lines match resolved imports from the saved scan.
               </p>
             </>
@@ -171,12 +191,12 @@ export function RelationshipList({
       </h5>
       {edges.length > 0 ? (
         <ul className="mt-2 max-h-32 space-y-1 overflow-auto">
-          {visibleEdges.map((edge) => {
+          {visibleEdges.map((edge, index) => {
             const path = edge[pathKey];
             const relationId = dependencyRelationId(edge);
             const isSelected = relationId === selectedRelation;
             return (
-              <li key={`${path}:${edge.line}`}>
+              <li key={`${path}:${edge.line}:${edge.reExport ? 1 : 0}:${index}`}>
                 <button
                   className={`flex w-full items-start justify-between gap-2 rounded px-1.5 py-1.5 text-left text-xs ${isSelected ? 'bg-sky-950/60 text-sky-100' : 'hover:bg-background'}`}
                   type="button"
@@ -214,10 +234,4 @@ export function MapCount({ label, value }: { label: string; value: number }) {
       <dd className="font-medium tabular-nums">{value.toLocaleString()}</dd>
     </div>
   );
-}
-
-export function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }

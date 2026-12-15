@@ -1,11 +1,22 @@
-import type { Edge, Node } from '@xyflow/react';
 import type { AnalysisGraphEdge, AnalysisGraphNode, ScannedFile } from '@/lib/analysis';
-import type { ExplorerGroup, FolderNodeData, MapNode } from './types';
+import type { ClusterHalo, ExplorerGroup, MapEdge, MapNode } from './types';
 import { mapPalette } from './palette';
 
-const FOLDER_TREE_EDGE_LIMIT = 300;
-const FILE_CONTAINMENT_EDGE_LIMIT = 400;
-const FOLDER_NODE_LIMIT = 250;
+const FOLDER_TREE_EDGE_LIMIT = 450;
+const FILE_CONTAINMENT_EDGE_LIMIT = 900;
+const FOLDER_NODE_LIMIT = 300;
+
+// Muted, distinct cluster halo hues inspired by GitNexus module communities.
+const CLUSTER_HUES = [
+  '#38bdf8',
+  '#818cf8',
+  '#34d399',
+  '#f59e0b',
+  '#f472b6',
+  '#2dd4bf',
+  '#a78bfa',
+  '#fb923c',
+] as const;
 
 export function fileNodeId(path: string) {
   return `file:${path}`;
@@ -16,7 +27,65 @@ export function folderNodeId(path: string) {
 }
 
 export function dependencyRelationId(edge: AnalysisGraphEdge): string {
-  return JSON.stringify([edge.fromPath, edge.toPath, edge.reExport]);
+  return `${edge.fromPath}\0${edge.toPath}\0${edge.reExport ? 1 : 0}`;
+}
+
+function compareStrings(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
+function pathDepth(path: string): number {
+  let depth = 1;
+  for (let i = 0; i < path.length; i += 1) {
+    if (path.charCodeAt(i) === 47) depth += 1;
+  }
+  return depth;
+}
+
+function hashString(value: string): number {
+  let hash = 2166136261;
+  for (let i = 0; i < value.length; i += 1) {
+    hash ^= value.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return hash >>> 0;
+}
+
+function seededUnit(value: string, salt = 0): number {
+  return (hashString(`${value}:${salt}`) % 10000) / 10000;
+}
+
+function clusterColorFor(clusterId: string): string {
+  return CLUSTER_HUES[hashString(clusterId) % CLUSTER_HUES.length];
+}
+
+function fileColor(file: AnalysisGraphNode): string {
+  return file.language === 'javascript' ? mapPalette.javascript : mapPalette.typescript;
+}
+
+function fileRadius(file: AnalysisGraphNode): number {
+  const degree = file.inDegree + file.outDegree;
+  return 3.2 + Math.min(7.8, Math.sqrt(degree) * 1.65);
+}
+
+function folderRadius(fileCount: number): number {
+  return 5.5 + Math.min(6.5, Math.sqrt(Math.max(1, fileCount)) * 1.15);
+}
+
+function baseName(path: string): string {
+  const slash = path.lastIndexOf('/');
+  return slash >= 0 ? path.slice(slash + 1) : path;
+}
+
+function parentFolder(path: string): string {
+  const slash = path.lastIndexOf('/');
+  return slash >= 0 ? path.slice(0, slash) : '(root)';
+}
+
+function clusterKey(path: string): string {
+  const parts = path.split('/');
+  if (parts.length <= 1) return '(root)';
+  return parts.length >= 3 ? `${parts[0]}/${parts[1]}` : parts[0];
 }
 
 export function layoutNodes(
@@ -24,7 +93,7 @@ export function layoutNodes(
   showFolders = true,
   focusPath: string | null = null,
   focusFolderPath: string | null = null,
-): MapNode[] {
+): { nodes: MapNode[]; halos: ClusterHalo[] } {
   const folderPaths = new Set<string>();
   const folderCounts = new Map<string, number>();
 
@@ -37,126 +106,283 @@ export function layoutNodes(
     }
   }
 
-  const folders: MapNode[] = showFolders
-    ? [...folderPaths]
-        .sort((left, right) => left.localeCompare(right))
-        .slice(0, FOLDER_NODE_LIMIT)
-        .map((path) => ({
-          id: folderNodeId(path),
-          type: 'folder',
-          position: { x: 0, y: 0 },
-          data: { kind: 'folder', path, fileCount: folderCounts.get(path) ?? 0 },
-        }))
+  const sortedFolderPaths = showFolders
+    ? [...folderPaths].sort(compareStrings).slice(0, FOLDER_NODE_LIMIT)
     : [];
-  const fileNodes: MapNode[] = files.map((file) => ({
-    id: fileNodeId(file.relativePath),
-    type: 'file',
-    position: { x: 0, y: 0 },
-    data: { kind: 'file', file },
-  }));
 
-  if (
-    focusPath &&
-    fileNodes.some((node) => node.data.kind === 'file' && node.data.file.relativePath === focusPath)
-  ) {
-    const selected = fileNodes.find(
-      (node) => node.data.kind === 'file' && node.data.file.relativePath === focusPath,
-    );
-    if (!selected || selected.data.kind !== 'file') return [...folders, ...fileNodes];
+  // 1. Focused file radial layout: selected node at origin, neighbors orbiting smoothly.
+  if (focusPath && files.some((file) => file.relativePath === focusPath)) {
+    const selectedFile = files.find((file) => file.relativePath === focusPath)!;
+    const neighbors = files
+      .filter((file) => file.relativePath !== focusPath)
+      .sort(
+        (a, b) =>
+          b.inDegree + b.outDegree - (a.inDegree + a.outDegree) ||
+          compareStrings(a.relativePath, b.relativePath),
+      );
 
-    const neighbors = fileNodes
-      .filter((node) => node.id !== selected.id)
-      .sort((left, right) => left.id.localeCompare(right.id));
-    const filesPerOrbit = 10;
-
-    const positionedFiles: MapNode[] = [
-      { ...selected, position: { x: 0, y: 0 }, zIndex: 100 },
-      ...neighbors.map((node, index) => {
-        const orbit = Math.floor(index / filesPerOrbit);
-        const orbitStart = orbit * filesPerOrbit;
-        const orbitSize = Math.min(filesPerOrbit, neighbors.length - orbitStart);
-        const angle = ((index - orbitStart) / orbitSize) * Math.PI * 2 - Math.PI / 2;
-        return {
-          ...node,
-          position: {
-            x: Math.cos(angle) * (390 + orbit * 260),
-            y: Math.sin(angle) * (120 + orbit * 80),
-          },
-        };
-      }),
-    ];
-    const outerOrbit = Math.max(0, Math.ceil(neighbors.length / filesPerOrbit) - 1);
-    const outerY = 120 + outerOrbit * 80;
-    const folderColumns = Math.max(1, Math.ceil(Math.sqrt(folders.length)));
-    const positionedFolders = folders.map((folder, index) => {
-      const column = index % folderColumns;
-      const row = Math.floor(index / folderColumns);
-      return {
-        ...folder,
-        position: {
-          x: (column - (folderColumns - 1) / 2) * 200,
-          y: outerY + 110 + row * 72,
-        },
-      };
-    });
-
-    return [...positionedFiles, ...positionedFolders];
-  }
-
-  if (focusFolderPath) {
-    const selectedFolder = folders.find(
-      (node) => node.data.kind === 'folder' && node.data.path === focusFolderPath,
-    );
-    const children = folders.filter(
-      (node) => node.data.kind === 'folder' && node.data.path.startsWith(`${focusFolderPath}/`),
-    );
-    const neighbors = fileNodes.sort((left, right) => left.id.localeCompare(right.id));
-    const filesPerOrbit = 10;
-    const positionedFiles: MapNode[] = neighbors.map((node, index) => {
-      const orbit = Math.floor(index / filesPerOrbit);
-      const orbitStart = orbit * filesPerOrbit;
-      const orbitSize = Math.min(filesPerOrbit, neighbors.length - orbitStart);
-      const angle = ((index - orbitStart) / orbitSize) * Math.PI * 2 - Math.PI / 2;
-      return {
-        ...node,
-        position: {
-          x: Math.cos(angle) * (390 + orbit * 260),
-          y: Math.sin(angle) * (120 + orbit * 80),
-        },
-      };
-    });
-    const outerOrbit = Math.max(0, Math.ceil(neighbors.length / filesPerOrbit) - 1);
-    const outerY = 120 + outerOrbit * 80;
-    const columns = Math.max(1, Math.ceil(Math.sqrt(children.length)));
-    const positionedChildren = children.map((node, index) => ({
-      ...node,
-      position: {
-        x: ((index % columns) - (columns - 1) / 2) * 200,
-        y: outerY + 110 + Math.floor(index / columns) * 72,
+    const nodes: MapNode[] = [
+      {
+        id: fileNodeId(selectedFile.relativePath),
+        x: 0,
+        y: 0,
+        radius: Math.max(11, fileRadius(selectedFile) + 2),
+        label: baseName(selectedFile.relativePath),
+        sublabel: parentFolder(selectedFile.relativePath),
+        color: fileColor(selectedFile),
+        clusterId: clusterKey(selectedFile.relativePath),
+        data: { kind: 'file', file: selectedFile },
+        priority: 1000,
       },
-    }));
-
-    return [
-      ...positionedFiles,
-      ...(selectedFolder ? [{ ...selectedFolder, position: { x: 0, y: 0 }, zIndex: 100 }] : []),
-      ...positionedChildren,
     ];
+
+    const perRing = 14;
+    neighbors.forEach((file, index) => {
+      const ring = Math.floor(index / perRing);
+      const ringStart = ring * perRing;
+      const ringCount = Math.min(perRing, neighbors.length - ringStart);
+      const angle = ((index - ringStart) / ringCount) * Math.PI * 2 - Math.PI / 2 + ring * 0.22;
+      const dist = 190 + ring * 135;
+      nodes.push({
+        id: fileNodeId(file.relativePath),
+        x: Math.cos(angle) * dist,
+        y: Math.sin(angle) * dist,
+        radius: fileRadius(file),
+        label: baseName(file.relativePath),
+        sublabel: parentFolder(file.relativePath),
+        color: fileColor(file),
+        clusterId: clusterKey(file.relativePath),
+        data: { kind: 'file', file },
+        priority: 100 + file.inDegree + file.outDegree,
+      });
+    });
+
+    const outerRing = Math.max(0, Math.ceil(neighbors.length / perRing) - 1);
+    const folderRadiusDist = 190 + (outerRing + 1) * 135;
+    sortedFolderPaths.forEach((path, index) => {
+      const angle = (index / Math.max(1, sortedFolderPaths.length)) * Math.PI * 2 - Math.PI / 2;
+      const count = folderCounts.get(path) ?? 0;
+      nodes.push({
+        id: folderNodeId(path),
+        x: Math.cos(angle) * folderRadiusDist,
+        y: Math.sin(angle) * folderRadiusDist,
+        radius: folderRadius(count),
+        label: `${baseName(path)}/`,
+        sublabel: path,
+        color: mapPalette.folder,
+        clusterId: clusterKey(path),
+        data: { kind: 'folder', path, fileCount: count },
+        priority: 50 + count,
+      });
+    });
+
+    return { nodes, halos: [] };
   }
 
-  // A wider phyllotaxis spiral spaces overview cards into a readable constellation.
+  // 2. Focused folder radial layout.
+  if (focusFolderPath) {
+    const nodes: MapNode[] = [];
+    const selectedCount = folderCounts.get(focusFolderPath) ?? files.length;
+    if (showFolders) {
+      nodes.push({
+        id: folderNodeId(focusFolderPath),
+        x: 0,
+        y: 0,
+        radius: Math.max(12, folderRadius(selectedCount)),
+        label: `${baseName(focusFolderPath)}/`,
+        sublabel: focusFolderPath,
+        color: mapPalette.folder,
+        clusterId: focusFolderPath,
+        data: { kind: 'folder', path: focusFolderPath, fileCount: selectedCount },
+        priority: 1000,
+      });
+    }
+
+    const sortedFiles = [...files].sort(
+      (a, b) =>
+        b.inDegree + b.outDegree - (a.inDegree + a.outDegree) ||
+        compareStrings(a.relativePath, b.relativePath),
+    );
+    const perRing = 16;
+    sortedFiles.forEach((file, index) => {
+      const ring = Math.floor(index / perRing);
+      const ringStart = ring * perRing;
+      const ringCount = Math.min(perRing, sortedFiles.length - ringStart);
+      const angle = ((index - ringStart) / ringCount) * Math.PI * 2 - Math.PI / 2 + ring * 0.2;
+      const dist = 160 + ring * 115;
+      nodes.push({
+        id: fileNodeId(file.relativePath),
+        x: Math.cos(angle) * dist,
+        y: Math.sin(angle) * dist,
+        radius: fileRadius(file),
+        label: baseName(file.relativePath),
+        sublabel: parentFolder(file.relativePath),
+        color: fileColor(file),
+        clusterId: clusterKey(file.relativePath),
+        data: { kind: 'file', file },
+        priority: 100 + file.inDegree + file.outDegree,
+      });
+    });
+
+    const childFolders = sortedFolderPaths.filter((p) => p.startsWith(`${focusFolderPath}/`));
+    const outerRing = Math.max(0, Math.ceil(sortedFiles.length / perRing) - 1);
+    const childDist = 160 + (outerRing + 1) * 115;
+    childFolders.forEach((path, index) => {
+      const angle = (index / Math.max(1, childFolders.length)) * Math.PI * 2 - Math.PI / 2;
+      const count = folderCounts.get(path) ?? 0;
+      nodes.push({
+        id: folderNodeId(path),
+        x: Math.cos(angle) * childDist,
+        y: Math.sin(angle) * childDist,
+        radius: folderRadius(count),
+        label: `${baseName(path)}/`,
+        sublabel: path,
+        color: mapPalette.folder,
+        clusterId: clusterKey(path),
+        data: { kind: 'folder', path, fileCount: count },
+        priority: 60 + count,
+      });
+    });
+
+    return { nodes, halos: [] };
+  }
+
+  // 3. GitNexus-style clustered community constellation:
+  // Group files by module/directory cluster, pack clusters cleanly in a spiral
+  // weighted by cluster radius so clusters never overlap, and orbit files around their hub.
+  const clusters = new Map<string, AnalysisGraphNode[]>();
+  for (const file of files) {
+    const key = clusterKey(file.relativePath);
+    const list = clusters.get(key) ?? [];
+    list.push(file);
+    clusters.set(key, list);
+  }
+
+  const sortedClusters = [...clusters.entries()].sort(
+    (a, b) => b[1].length - a[1].length || compareStrings(a[0], b[0]),
+  );
+
   const goldenAngle = Math.PI * (3 - Math.sqrt(5));
-  const folderOffset = Math.min(folderPaths.size, FOLDER_NODE_LIMIT);
-  const positionOnSpiral = (node: MapNode, index: number): MapNode => ({
-    ...node,
-    position: {
-      x: Math.cos(index * goldenAngle) * 160 * Math.sqrt(index + 1),
-      y: Math.sin(index * goldenAngle) * 160 * Math.sqrt(index + 1),
-    },
-  });
-  return [
-    ...folders.map((node, index) => positionOnSpiral(node, index)),
-    ...fileNodes.map((node, index) => positionOnSpiral(node, folderOffset + index)),
-  ];
+  const placedClusters: Array<{
+    key: string;
+    x: number;
+    y: number;
+    radius: number;
+    files: AnalysisGraphNode[];
+    color: string;
+  }> = [];
+
+  for (let i = 0; i < sortedClusters.length; i += 1) {
+    const [key, clusterFiles] = sortedClusters[i];
+    const clusterRad = Math.max(64, 34 + Math.sqrt(clusterFiles.length) * 30);
+    const color = clusterColorFor(key);
+
+    if (i === 0) {
+      placedClusters.push({ key, x: 0, y: 0, radius: clusterRad, files: clusterFiles, color });
+      continue;
+    }
+
+    // Deterministic spiral search for first non-overlapping position (fast: O(clusters^2), usually < 60 clusters).
+    let cx = 0;
+    let cy = 0;
+    let step = 1;
+    const padding = 52;
+    while (step < 800) {
+      const dist = 55 * Math.sqrt(step);
+      const angle = step * goldenAngle;
+      cx = Math.cos(angle) * dist;
+      cy = Math.sin(angle) * dist;
+      let overlaps = false;
+      for (let j = 0; j < placedClusters.length; j += 1) {
+        const other = placedClusters[j];
+        const minDist = clusterRad + other.radius + padding;
+        const dx = cx - other.x;
+        const dy = cy - other.y;
+        if (dx * dx + dy * dy < minDist * minDist) {
+          overlaps = true;
+          break;
+        }
+      }
+      if (!overlaps) break;
+      step += 1;
+    }
+
+    placedClusters.push({ key, x: cx, y: cy, radius: clusterRad, files: clusterFiles, color });
+  }
+
+  const nodes: MapNode[] = [];
+  const halos: ClusterHalo[] = [];
+  const clusterCentroids = new Map<string, { x: number; y: number; radius: number }>();
+
+  for (const cluster of placedClusters) {
+    clusterCentroids.set(cluster.key, { x: cluster.x, y: cluster.y, radius: cluster.radius });
+
+    if (cluster.files.length >= 2) {
+      halos.push({
+        id: cluster.key,
+        label: cluster.key === '(root)' ? 'root' : `${cluster.key}/`,
+        x: cluster.x,
+        y: cluster.y,
+        radius: cluster.radius,
+        color: cluster.color,
+        fileCount: cluster.files.length,
+      });
+    }
+
+    // Sort files by degree descending so the brightest hub stars anchor each constellation,
+    // with subtle deterministic jitter so stars form organic constellations instead of stiff rings.
+    const rankedFiles = [...cluster.files].sort(
+      (a, b) =>
+        b.inDegree + b.outDegree - (a.inDegree + a.outDegree) ||
+        compareStrings(a.relativePath, b.relativePath),
+    );
+
+    rankedFiles.forEach((file, index) => {
+      const jitterAngle = (seededUnit(file.relativePath, 1) - 0.5) * 0.55;
+      const jitterRadial = 0.84 + seededUnit(file.relativePath, 2) * 0.34;
+      const baseDist = index === 0 && rankedFiles.length === 1 ? 0 : 18 + Math.sqrt(index + 1) * 24;
+      const dist = baseDist * jitterRadial;
+      const angle = index * goldenAngle + jitterAngle;
+      nodes.push({
+        id: fileNodeId(file.relativePath),
+        x: cluster.x + Math.cos(angle) * dist,
+        y: cluster.y + Math.sin(angle) * dist,
+        radius: fileRadius(file),
+        label: baseName(file.relativePath),
+        sublabel: parentFolder(file.relativePath),
+        color: fileColor(file),
+        clusterId: cluster.key,
+        data: { kind: 'file', file },
+        priority: 20 + file.inDegree + file.outDegree,
+      });
+    });
+  }
+
+  // Place folder nodes neatly at the top-edge or center of their owning cluster.
+  const folderOffsetByCluster = new Map<string, number>();
+  for (const path of sortedFolderPaths) {
+    const key = clusterKey(path);
+    const centroid = clusterCentroids.get(key) ?? { x: 0, y: 0, radius: 60 };
+    const localIndex = folderOffsetByCluster.get(key) ?? 0;
+    folderOffsetByCluster.set(key, localIndex + 1);
+    const count = folderCounts.get(path) ?? 0;
+    const angle = localIndex * goldenAngle - Math.PI / 2;
+    const dist = localIndex === 0 ? 0 : Math.min(centroid.radius * 0.65, 22 + localIndex * 14);
+    nodes.push({
+      id: folderNodeId(path),
+      x: centroid.x + Math.cos(angle) * dist,
+      y: centroid.y + Math.sin(angle) * dist,
+      radius: folderRadius(count),
+      label: `${baseName(path)}/`,
+      sublabel: path,
+      color: mapPalette.folder,
+      clusterId: key,
+      data: { kind: 'folder', path, fileCount: count },
+      priority: 40 + count,
+    });
+  }
+
+  return { nodes, halos };
 }
 
 export function buildContainmentEdges(
@@ -164,15 +390,15 @@ export function buildContainmentEdges(
   showContains: boolean,
   focusedFolders: Set<string> | null,
   focusedPaths: Set<string> | null,
-): Edge[] {
+): MapEdge[] {
   if (!showContains) return [];
-  const folders = new Map(
-    nodes
-      .filter((node): node is Node<FolderNodeData, 'folder'> => node.data.kind === 'folder')
-      .map((node) => [node.data.path, node]),
-  );
-  const folderEdges: Edge[] = [];
-  const fileEdges: Edge[] = [];
+  const folders = new Set<string>();
+  for (const node of nodes) {
+    if (node.data.kind === 'folder') folders.add(node.data.path);
+  }
+
+  const folderEdges: MapEdge[] = [];
+  const fileEdges: MapEdge[] = [];
 
   for (const node of nodes) {
     if (node.data.kind === 'folder') {
@@ -187,18 +413,11 @@ export function buildContainmentEdges(
           id: `contains:${parentPath}->${node.data.path}`,
           source: folderNodeId(parentPath),
           target: node.id,
-          type: 'default',
-          zIndex: 0,
-          className: focusedFolders
-            ? isFocused
-              ? 'is-focus-related'
-              : 'is-focus-unrelated'
-            : undefined,
-          style: {
-            stroke: mapPalette.folderEdge,
-            strokeWidth: focusedFolders ? 0.7 : 1.3,
-            opacity: focusedFolders ? 0.12 : 0.32,
-          },
+          kind: 'contains',
+          color: mapPalette.folderEdge,
+          width: focusedFolders ? (isFocused ? 1.1 : 0.6) : 0.9,
+          opacity: focusedFolders ? (isFocused ? 0.35 : 0.06) : 0.16,
+          directed: false,
         });
       }
       continue;
@@ -213,23 +432,16 @@ export function buildContainmentEdges(
         id: `contains:${parentPath}->${node.data.file.relativePath}`,
         source: folderNodeId(parentPath),
         target: node.id,
-        type: 'default',
-        zIndex: 0,
-        className: focusedFolders
-          ? isFocused
-            ? 'is-focus-related'
-            : 'is-focus-unrelated'
-          : undefined,
-        style: {
-          stroke: mapPalette.folderEdge,
-          strokeWidth: focusedFolders ? 0.65 : 1,
-          opacity: focusedFolders ? 0.12 : 0.22,
-        },
+        kind: 'contains',
+        color: mapPalette.folderEdge,
+        width: focusedFolders ? (isFocused ? 0.9 : 0.5) : 0.75,
+        opacity: focusedFolders ? (isFocused ? 0.25 : 0.05) : 0.12,
+        directed: false,
       });
     }
   }
 
-  folderEdges.sort((left, right) => left.target.split('/').length - right.target.split('/').length);
+  folderEdges.sort((left, right) => pathDepth(left.target) - pathDepth(right.target));
   return [
     ...folderEdges.slice(0, FOLDER_TREE_EDGE_LIMIT),
     ...fileEdges.slice(0, FILE_CONTAINMENT_EDGE_LIMIT),
@@ -250,8 +462,8 @@ export function groupFiles(files: ScannedFile[]): ExplorerGroup[] {
     .map(([name, groupedFiles]) => ({
       name,
       files: groupedFiles.sort((left, right) =>
-        left.relativePath.localeCompare(right.relativePath),
+        compareStrings(left.relativePath, right.relativePath),
       ),
     }))
-    .sort((left, right) => left.name.localeCompare(right.name));
+    .sort((left, right) => compareStrings(left.name, right.name));
 }
