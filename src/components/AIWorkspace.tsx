@@ -12,7 +12,9 @@ import {
   type MapFocusContext,
 } from '@/lib/gemini';
 import {
+  clearGitHubAccessToken,
   handleGoogleAuthUrl,
+  signInWithGitHub,
   signInWithGoogle,
   subscribeGoogleAuth,
   supabase,
@@ -247,7 +249,7 @@ export function AIWorkspace({
     };
   }, [analysisId, fileQuery, projectId]);
 
-  async function signIn() {
+  async function signIn(provider: 'google' | 'github') {
     if (authBusy || authPending) return;
     setAuthBusy(true);
     setAuthPending(true);
@@ -255,10 +257,14 @@ export function AIWorkspace({
     authTimeoutRef.current = window.setTimeout(() => {
       authTimeoutRef.current = null;
       setAuthPending(false);
-      setAuthError('Google sign-in did not finish. Close the browser flow and try again.');
+      setAuthError('Sign-in did not finish. Close the browser flow and try again.');
     }, 120_000);
     try {
-      await signInWithGoogle();
+      if (provider === 'github') {
+        await signInWithGitHub(true);
+      } else {
+        await signInWithGoogle();
+      }
     } catch (reason) {
       clearAuthTimeout();
       setAuthPending(false);
@@ -273,6 +279,7 @@ export function AIWorkspace({
     try {
       const { error: signOutError } = await supabase.auth.signOut();
       if (signOutError) throw signOutError;
+      clearGitHubAccessToken();
       clearExplanationCache();
       threadStore.clear();
       askRequestIdRef.current += 1;
@@ -430,21 +437,29 @@ export function AIWorkspace({
             <h2 className="text-base font-semibold tracking-tight">Sign in to chat with ASTRYX</h2>
           </div>
           <p className="mt-2 text-sm leading-6 text-muted-foreground">
-            Sign in with Google to ask read-only questions grounded in your latest local scan.
-            Source excerpts are sent only when you send a message.
+            Sign in with Google or GitHub to ask read-only questions grounded in your latest local
+            scan. Source excerpts are sent only when you send a message.
           </p>
           <div className="mt-5 flex flex-wrap items-center gap-2">
             <button
               className="rounded-md bg-foreground px-4 py-2 text-xs font-medium text-background transition-opacity hover:opacity-90 disabled:opacity-45"
               type="button"
               disabled={authBusy || authPending || !authReady || !supabase}
-              onClick={() => void signIn()}
+              onClick={() => void signIn('google')}
             >
               {authBusy
                 ? 'Opening browser…'
                 : authPending
                   ? 'Waiting for browser sign-in…'
                   : 'Continue with Google'}
+            </button>
+            <button
+              className="rounded-md border border-border-strong bg-background px-4 py-2 text-xs font-medium text-foreground transition-colors hover:bg-card-subtle disabled:opacity-45"
+              type="button"
+              disabled={authBusy || authPending || !authReady || !supabase}
+              onClick={() => void signIn('github')}
+            >
+              Continue with GitHub
             </button>
             {authPending && (
               <button

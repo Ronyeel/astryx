@@ -123,7 +123,7 @@ export async function explainCodebase(request: {
 
   const { data, error } = await supabase.auth.getSession();
   if (error) throw error;
-  if (!data.session) throw new Error('Sign in with Google before requesting an explanation.');
+  if (!data.session) throw new Error('Sign in with Google or GitHub before asking AI.');
 
   const invokeRequest = (accessToken: string) =>
     invoke<GeminiExplanation>('explain_codebase', {

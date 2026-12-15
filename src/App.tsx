@@ -53,6 +53,7 @@ export default function App() {
   const [activePage, setActivePage] = useState<WorkspacePage>('projects');
   const [overviewProjectId, setOverviewProjectId] = useState<string | null>(null);
   const [githubImportOpen, setGithubImportOpen] = useState(false);
+  const [githubConnected, setGithubConnected] = useState(false);
   const [mapFocus, setMapFocus] = useState<MapFocusContext | null>(null);
   const projectRequestIdRef = useRef(0);
 
@@ -68,7 +69,17 @@ export default function App() {
     );
 
     void import('@/lib/supabase')
-      .then((module) => module.initGoogleAuthListener())
+      .then((module) => {
+        void module.initGoogleAuthListener();
+        setGithubConnected(Boolean(module.getGitHubAccessToken()));
+        module.subscribeGoogleAuth(
+          () => {
+            const connected = Boolean(module.getGitHubAccessToken());
+            setGithubConnected(connected);
+          },
+          () => undefined,
+        );
+      })
       .catch(() => undefined);
 
     void listProjects()
@@ -105,6 +116,26 @@ export default function App() {
 
     if (addedProjectId) {
       void handleAnalyzeProject(addedProjectId);
+    }
+  }
+
+  async function handleGitHubButtonClick() {
+    if (githubConnected) {
+      setGithubImportOpen(true);
+      return;
+    }
+    setProjectError(null);
+    try {
+      const module = await import('@/lib/supabase');
+      if (module.getGitHubAccessToken()) {
+        setGithubConnected(true);
+        setGithubImportOpen(true);
+        return;
+      }
+      await module.signInWithGitHub(true);
+      setGithubImportOpen(true);
+    } catch (error) {
+      setProjectError(readErrorMessage(error));
     }
   }
 
@@ -491,10 +522,11 @@ export default function App() {
           activeProjectId={activeProject?.id ?? null}
           confirmRemoveId={confirmRemoveId}
           busy={busy}
+          githubConnected={githubConnected}
           hasRunningAnalysis={Boolean(analysisProjectId)}
           hasRuntimeError={Boolean(runtimeError)}
           onAddProject={() => void handleAddProject()}
-          onOpenGitHubImport={() => setGithubImportOpen(true)}
+          onOpenGitHubImport={() => void handleGitHubButtonClick()}
           onOpenProject={(id) => void handleOpenProject(id)}
           onViewOverview={handleViewOverview}
           onRescanProject={(id) => void handleRescanProject(id)}

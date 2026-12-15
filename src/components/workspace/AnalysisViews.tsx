@@ -15,6 +15,7 @@ export function ProjectsView({
   activeProjectId,
   confirmRemoveId,
   busy,
+  githubConnected,
   hasRunningAnalysis,
   hasRuntimeError,
   onAddProject,
@@ -31,6 +32,7 @@ export function ProjectsView({
   activeProjectId: string | null;
   confirmRemoveId: string | null;
   busy: boolean;
+  githubConnected: boolean;
   hasRunningAnalysis: boolean;
   hasRuntimeError: boolean;
   onAddProject: () => void;
@@ -79,7 +81,7 @@ export function ProjectsView({
             onClick={onOpenGitHubImport}
             disabled={busy || hasRunningAnalysis || hasRuntimeError}
           >
-            Import from GitHub
+            {githubConnected ? 'GitHub repos' : 'Sign in with GitHub'}
           </button>
           <button
             className="rounded-md bg-foreground px-3.5 py-2 text-xs font-medium text-background transition-opacity hover:opacity-90 disabled:opacity-45"
