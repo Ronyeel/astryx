@@ -8,7 +8,7 @@ import type {
 import { formatBytes } from '@/lib/format';
 import { dependencyRelationId } from './graph-model';
 import { ChevronIcon } from './Icons';
-import { LANGUAGE_META } from './palette';
+import { LANGUAGE_META, languageColor } from './palette';
 import { tokenClassName } from './syntax-highlight';
 
 const CodeLineRow = memo(function CodeLineRow({
@@ -25,10 +25,18 @@ const CodeLineRow = memo(function CodeLineRow({
   return (
     <li
       ref={citationRef}
-      className={`grid grid-cols-[2.75rem_minmax(0,1fr)] gap-2 border-l-2 pr-4 ${isCitation ? 'border-amber-300 bg-amber-950/50' : isImport ? 'border-sky-500 bg-[#0d1a27]' : 'border-transparent'}`}
+      className={`grid grid-cols-[3rem_minmax(0,1fr)] border-l-2 pr-4 transition-colors ${
+        isCitation
+          ? 'border-amber-400 bg-amber-950/45'
+          : isImport
+            ? 'border-accent/80 bg-accent/[0.06] hover:bg-accent/[0.1]'
+            : 'border-transparent hover:bg-white/[0.025]'
+      }`}
     >
-      <span className="select-none text-right text-[#737373]">{line.lineNumber}</span>
-      <code className="whitespace-pre text-[#d4d4d4]">
+      <span className="select-none border-r border-border/50 pr-2.5 text-right text-[11px] tabular-nums text-muted-foreground/65">
+        {line.lineNumber}
+      </span>
+      <code className="whitespace-pre pl-3 text-[#d4d4d4]">
         {line.tokens.map(([kindCode, text], tokenIndex) => (
           <span className={tokenClassName(kindCode)} key={tokenIndex}>
             {text}
@@ -62,6 +70,7 @@ export function CodeInspector({
   onCollapse?: () => void;
 }) {
   const citationRef = useRef<HTMLLIElement | null>(null);
+  const [copiedPath, setCopiedPath] = useState(false);
   const importLines = useMemo(
     () => new Set(outgoingEdges.map((edge) => edge.line)),
     [outgoingEdges],
@@ -69,25 +78,50 @@ export function CodeInspector({
   const renderedLineCount = source?.lines.length ?? 0;
 
   useEffect(() => {
+    setCopiedPath(false);
+  }, [selected?.relativePath]);
+
+  useEffect(() => {
     if (citationLine) citationRef.current?.scrollIntoView({ block: 'center' });
   }, [citationLine, selected, source, renderedLineCount]);
 
+  const fileName = selected?.relativePath.split('/').at(-1) ?? null;
+  const pathParts = selected ? selected.relativePath.split('/') : [];
+
   return (
-    <section className="flex h-full min-h-0 flex-col bg-card-subtle" aria-label="Code inspector">
-      <header className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-border bg-card-subtle px-3">
-        <h4 className="text-xs font-medium text-muted-foreground">Code</h4>
-        <div className="flex items-center gap-1.5">
-          {selected && (
-            <span className="rounded bg-card px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+    <section className="flex h-full min-h-0 flex-col bg-background" aria-label="Inspector">
+      {/* VS Code-style editor tab strip */}
+      <header className="flex h-9 shrink-0 items-stretch justify-between border-b border-border bg-card-subtle">
+        {selected && fileName ? (
+          <div className="relative flex min-w-0 max-w-[82%] items-center gap-2 border-r border-border bg-background px-3 text-xs text-foreground">
+            <span
+              className="pointer-events-none absolute inset-x-0 top-0 h-[2px] bg-accent"
+              aria-hidden="true"
+            />
+            <span
+              className="h-2 w-2 shrink-0 rounded-full"
+              style={{ backgroundColor: languageColor(selected.language) }}
+              aria-hidden="true"
+            />
+            <span className="truncate font-medium" title={selected.relativePath}>
+              {fileName}
+            </span>
+            <span className="shrink-0 rounded bg-card px-1 py-0.5 text-[10px] font-medium uppercase text-muted-foreground">
               {LANGUAGE_META[selected.language]?.short ?? selected.language}
             </span>
-          )}
+          </div>
+        ) : (
+          <div className="flex items-center px-3">
+            <h4 className="text-xs font-medium text-muted-foreground">Inspector</h4>
+          </div>
+        )}
+        <div className="flex shrink-0 items-center px-1.5">
           {onCollapse && (
             <button
               className="rounded p-1 text-muted-foreground hover:bg-card hover:text-foreground"
               type="button"
-              aria-label="Collapse code inspector"
-              title="Collapse code inspector"
+              aria-label="Collapse inspector"
+              title="Collapse inspector"
               onClick={onCollapse}
             >
               <ChevronIcon direction="left" className="h-3.5 w-3.5" />
@@ -97,19 +131,54 @@ export function CodeInspector({
       </header>
       {selected ? (
         <>
-          <div className="border-b border-border bg-card-subtle px-3 py-2">
-            <p className="truncate font-mono text-sm font-medium" title={selected.relativePath}>
-              {selected.relativePath}
-            </p>
-            <p className="mt-0.5 text-xs tabular-nums text-muted-foreground">
-              {source
-                ? `${source.lineCount.toLocaleString()} lines`
-                : formatBytes(selected.sizeBytes)}
-            </p>
+          {/* VS Code-style breadcrumb bar */}
+          <div className="flex min-h-7 shrink-0 items-center justify-between gap-2 border-b border-border/70 bg-background px-3 py-1 text-[11px] text-muted-foreground">
+            <nav
+              className="flex min-w-0 items-center gap-1 overflow-hidden font-mono"
+              aria-label="File path breadcrumb"
+              title={selected.relativePath}
+            >
+              {pathParts.map((part, idx) => (
+                <span key={`${part}:${idx}`} className="flex min-w-0 items-center gap-1">
+                  {idx > 0 && (
+                    <span className="shrink-0 text-muted-foreground/50" aria-hidden="true">
+                      ›
+                    </span>
+                  )}
+                  <span
+                    className={
+                      idx === pathParts.length - 1
+                        ? 'truncate text-foreground'
+                        : 'truncate text-muted-foreground'
+                    }
+                  >
+                    {part}
+                  </span>
+                </span>
+              ))}
+            </nav>
+            <div className="flex shrink-0 items-center gap-2">
+              <span className="tabular-nums text-[10px] text-muted-foreground">
+                {source
+                  ? `${source.lineCount.toLocaleString()} lines`
+                  : formatBytes(selected.sizeBytes)}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  void navigator.clipboard?.writeText(selected.relativePath);
+                  setCopiedPath(true);
+                  window.setTimeout(() => setCopiedPath(false), 1400);
+                }}
+                className="rounded px-1.5 py-0.5 text-[10px] text-muted-foreground transition-colors hover:bg-card hover:text-foreground"
+              >
+                {copiedPath ? 'Copied' : 'Copy'}
+              </button>
+            </div>
           </div>
           {sourceLoading ? (
             <p className="p-4 text-xs text-muted-foreground" role="status">
-              Loading local source…
+              Loading source…
             </p>
           ) : sourceError ? (
             <p
@@ -120,8 +189,8 @@ export function CodeInspector({
             </p>
           ) : source ? (
             <>
-              <div className="min-h-0 flex-1 overflow-auto overscroll-contain bg-card-subtle">
-                <ol className="min-w-max py-2 font-mono text-[13px] leading-6">
+              <div className="min-h-0 flex-1 overflow-auto overscroll-contain bg-background">
+                <ol className="min-w-max py-2 font-mono text-[12.5px] leading-[1.55]">
                   {source.lines.map((line) => {
                     const isImport = line.isImportOrExport && importLines.has(line.lineNumber);
                     const isCitation = citationLine === line.lineNumber;
@@ -139,19 +208,16 @@ export function CodeInspector({
               </div>
               {source.hasMore && (
                 <button
-                  className="border-t border-border px-3 py-2 text-left text-sm text-muted-foreground hover:bg-background hover:text-foreground disabled:opacity-50"
+                  className="border-t border-border bg-card-subtle px-3 py-1.5 text-left text-xs text-muted-foreground hover:bg-card hover:text-foreground disabled:opacity-50"
                   type="button"
                   disabled={sourceLoadingMore}
                   onClick={onShowMore}
                 >
                   {sourceLoadingMore
                     ? 'Loading next lines…'
-                    : `Show next lines (${source.lines.length.toLocaleString()} of ${source.lineCount.toLocaleString()})`}
+                    : `Load more (${source.lines.length.toLocaleString()} of ${source.lineCount.toLocaleString()} lines)`}
                 </button>
               )}
-              <p className="border-t border-border bg-card px-3 py-2 text-xs text-muted-foreground">
-                Highlighted lines match resolved imports from the saved scan.
-              </p>
             </>
           ) : (
             <p className="p-4 text-xs text-muted-foreground">No source text is available.</p>
@@ -159,7 +225,7 @@ export function CodeInspector({
         </>
       ) : (
         <div className="grid flex-1 place-items-center px-5 text-center text-xs leading-5 text-muted-foreground">
-          Select a file in the explorer or graph to inspect its source.
+          Select a file in the explorer or constellation to inspect its source.
         </div>
       )}
     </section>

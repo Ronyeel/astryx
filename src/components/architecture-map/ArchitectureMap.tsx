@@ -33,7 +33,7 @@ import {
   layoutNodes,
 } from './graph-model';
 import { GraphCanvas, type GraphCanvasHandle, type GraphViewport } from './GraphCanvas';
-import { ChevronIcon, SearchIcon } from './Icons';
+import { ChevronIcon, FolderIcon, SearchIcon } from './Icons';
 import { ALL_LANGUAGES, LANGUAGE_META, languageColor, mapPalette } from './palette';
 import type {
   ExplorerTab,
@@ -86,6 +86,10 @@ export default function ArchitectureMap({
   const [explorerTab, setExplorerTab] = useState<ExplorerTab>('explorer');
   const [workspacePane, setWorkspacePane] = useState<WorkspacePane>('map');
   const [mapLens, setMapLens] = useState<MapLens>('default');
+  const [minDegreeFilter, setMinDegreeFilter] = useState<0 | 1 | 3>(0);
+  const [explorerFilter, setExplorerFilter] = useState('');
+  const [explorerAllOpen, setExplorerAllOpen] = useState(true);
+  const [explorerTreeVersion, setExplorerTreeVersion] = useState(0);
   const [quickJumpOpen, setQuickJumpOpen] = useState(false);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const [languageFilter, setLanguageFilter] = useState<Set<LanguageFilter>>(
@@ -351,7 +355,14 @@ export default function ArchitectureMap({
     return paths;
   }, [activeGraph, focusedPath, overviewHighlightPath, selectedFolder]);
   const filteredFiles = useMemo(() => {
-    const files = (activeGraph?.nodes ?? []).filter((file) => languageFilter.has(file.language));
+    const files = (activeGraph?.nodes ?? []).filter(
+      (file) =>
+        languageFilter.has(file.language) &&
+        (minDegreeFilter === 0 ||
+          file.inDegree + file.outDegree >= minDegreeFilter ||
+          file.relativePath === focusedPath ||
+          file.relativePath === selected?.relativePath),
+    );
     if (selectedFolder) {
       const prefix = `${selectedFolder}/`;
       return files.filter((file) => file.relativePath.startsWith(prefix));
@@ -362,7 +373,15 @@ export default function ArchitectureMap({
       connected.unshift(selected);
     }
     return connected;
-  }, [activeGraph, focusedPath, focusedPaths, languageFilter, selected, selectedFolder]);
+  }, [
+    activeGraph,
+    focusedPath,
+    focusedPaths,
+    languageFilter,
+    minDegreeFilter,
+    selected,
+    selectedFolder,
+  ]);
   const focusedFolders = useMemo(() => {
     if (!focusedPaths) return null;
     const folders = new Set<string>();
@@ -560,10 +579,50 @@ export default function ArchitectureMap({
     () => new Map((activeGraph?.nodes ?? []).map((node) => [node.relativePath, node])),
     [activeGraph],
   );
-  const explorerGroups = useMemo(
-    () => groupFiles(explorerFiles.filter((file) => languageFilter.has(file.language))),
-    [explorerFiles, languageFilter],
-  );
+  const explorerGroups = useMemo(() => {
+    const term = explorerFilter.trim().toLowerCase();
+    return groupFiles(
+      explorerFiles.filter(
+        (file) =>
+          languageFilter.has(file.language) &&
+          (!term || file.relativePath.toLowerCase().includes(term)),
+      ),
+    );
+  }, [explorerFiles, explorerFilter, languageFilter]);
+  const languageCounts = useMemo(() => {
+    const counts = new Map<LanguageFilter, number>();
+    for (const node of graph?.nodes ?? []) {
+      counts.set(node.language, (counts.get(node.language) ?? 0) + 1);
+    }
+    return counts;
+  }, [graph]);
+  const edgeCounts = useMemo(() => {
+    let imports = 0;
+    let reExports = 0;
+    for (const edge of activeGraph?.edges ?? []) {
+      if (edge.reExport) reExports += 1;
+      else imports += 1;
+    }
+    return { imports, reExports };
+  }, [activeGraph]);
+  const hasCustomFilters =
+    !showFiles ||
+    !showFolders ||
+    !showImports ||
+    !showReExports ||
+    !showContains ||
+    minDegreeFilter !== 0 ||
+    languageFilter.size !== ALL_LANGUAGES.length;
+  const resetFilters = () => {
+    setShowFiles(true);
+    setShowFolders(true);
+    setShowImports(true);
+    setShowReExports(true);
+    setShowContains(true);
+    setMinDegreeFilter(0);
+    setLanguageFilter(new Set(ALL_LANGUAGES));
+    setMapLens('default');
+  };
   const visibleExplorerFileCount = useMemo(
     () => explorerFiles.filter((file) => languageFilter.has(file.language)).length,
     [explorerFiles, languageFilter],
@@ -1059,149 +1118,206 @@ export default function ArchitectureMap({
           </div>
 
           {explorerTab === 'filters' ? (
-            <div className="min-h-0 flex-1 overflow-auto p-3">
-              <h4 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">
-                Node types
-              </h4>
-              <label className="mt-2 flex cursor-pointer items-center justify-between rounded px-2 py-2 text-sm text-muted-foreground hover:bg-background hover:text-foreground">
-                <span className="flex items-center gap-2">
-                  <span className="h-2 w-2 rounded-full bg-sky-400" />
-                  Files
-                </span>
-                <input
-                  className="h-4 w-4 accent-foreground"
-                  type="checkbox"
-                  checked={showFiles}
-                  onChange={(event) => setShowFiles(event.target.checked)}
-                />
-              </label>
-              <label className="flex cursor-pointer items-center justify-between rounded px-2 py-2 text-sm text-muted-foreground hover:bg-background hover:text-foreground">
-                <span className="flex items-center gap-2">
-                  <span
-                    className="h-2 w-2 rounded-sm border"
-                    style={{ borderColor: mapPalette.folder }}
-                  />
-                  Folders
-                </span>
-                <input
-                  className="h-4 w-4 accent-foreground"
-                  type="checkbox"
-                  checked={showFolders}
-                  onChange={(event) => setShowFolders(event.target.checked)}
-                />
-              </label>
-              <h4 className="mt-4 border-t border-border pt-3 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                Languages
-              </h4>
-              <button
-                type="button"
-                aria-pressed={languageFilter.size === ALL_LANGUAGES.length}
-                onClick={() => {
-                  const next =
-                    languageFilter.size === ALL_LANGUAGES.length
-                      ? new Set<LanguageFilter>()
-                      : new Set<LanguageFilter>(ALL_LANGUAGES);
-                  setLanguageFilter(next);
-                  if (selected && !next.has(selected.language)) showOverview();
-                }}
-                className="mt-2 flex w-full items-center justify-between rounded px-2 py-2 text-xs text-muted-foreground hover:bg-background"
-              >
-                <span>All languages</span>
-                <span
-                  className="h-2 w-2 rounded-full"
-                  style={{
-                    backgroundColor:
-                      languageFilter.size === ALL_LANGUAGES.length
-                        ? mapPalette.typescript
-                        : 'var(--border)',
-                  }}
-                />
-              </button>
-              {ALL_LANGUAGES.filter((lang) =>
-                (graph?.nodes ?? []).some((node) => node.language === lang),
-              ).map((language) => (
-                <label
-                  key={language}
-                  className="flex cursor-pointer items-center justify-between rounded px-2 py-2 text-xs text-muted-foreground hover:bg-background hover:text-foreground"
+            <div className="min-h-0 flex-1 space-y-4 overflow-auto p-3 text-xs">
+              {hasCustomFilters && (
+                <button
+                  type="button"
+                  onClick={resetFilters}
+                  className="flex w-full items-center justify-center rounded border border-border-strong bg-background px-2.5 py-1.5 text-[11px] font-medium text-foreground transition-colors hover:bg-card-subtle"
                 >
+                  Reset filters
+                </button>
+              )}
+
+              <div>
+                <h4 className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                  Connectivity
+                </h4>
+                <div className="mt-2 grid grid-cols-3 gap-1">
+                  {(
+                    [
+                      [0, 'All'],
+                      [1, 'Linked'],
+                      [3, 'Hubs 3+'],
+                    ] as const
+                  ).map(([minDeg, label]) => (
+                    <button
+                      key={minDeg}
+                      type="button"
+                      aria-pressed={minDegreeFilter === minDeg}
+                      onClick={() => setMinDegreeFilter(minDeg)}
+                      className={`rounded px-2 py-1.5 text-[11px] font-medium transition-colors ${
+                        minDegreeFilter === minDeg
+                          ? 'bg-background text-foreground ring-1 ring-border-strong'
+                          : 'text-muted-foreground hover:bg-background hover:text-foreground'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="border-t border-border pt-3">
+                <h4 className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                  Nodes
+                </h4>
+                <label className="mt-1.5 flex cursor-pointer items-center justify-between rounded px-2 py-1.5 text-muted-foreground hover:bg-background hover:text-foreground">
                   <span className="flex items-center gap-2">
-                    <span
-                      className="h-2 w-2 rounded-full"
-                      style={{ backgroundColor: languageColor(language) }}
-                    />
-                    {LANGUAGE_META[language].label}
+                    <span className="h-2 w-2 rounded-full bg-accent" />
+                    <span>Files</span>
+                    <span className="tabular-nums text-[11px] text-muted-foreground/75">
+                      {filteredFiles.length.toLocaleString()}
+                    </span>
                   </span>
                   <input
-                    className="h-4 w-4 accent-sky-300"
+                    className="h-3.5 w-3.5 accent-accent"
                     type="checkbox"
-                    checked={languageFilter.has(language)}
-                    onChange={() => {
-                      const next = new Set(languageFilter);
-                      if (next.has(language)) next.delete(language);
-                      else next.add(language);
-                      setLanguageFilter(next);
-                      if (selected && !next.has(selected.language)) {
-                        setSelected(null);
-                        setFocusedPath(null);
-                        setFocusedGraph(null);
-                      }
-                    }}
+                    checked={showFiles}
+                    onChange={(event) => setShowFiles(event.target.checked)}
                   />
                 </label>
-              ))}
-              <h4 className="mt-5 border-t border-border pt-4 text-sm font-semibold uppercase tracking-wide text-muted-foreground">
-                Edge types
-              </h4>
-              <label className="mt-2 flex cursor-pointer items-center justify-between gap-2 rounded px-1 py-2 text-sm text-muted-foreground hover:bg-background hover:text-foreground">
-                <span className="flex items-center gap-2">
-                  <span
-                    className="h-0.5 w-4 rounded-full"
-                    style={{ backgroundColor: mapPalette.importEdge }}
-                    aria-hidden="true"
+                <label className="flex cursor-pointer items-center justify-between rounded px-2 py-1.5 text-muted-foreground hover:bg-background hover:text-foreground">
+                  <span className="flex items-center gap-2">
+                    <span
+                      className="h-2 w-2 rotate-45 border"
+                      style={{ borderColor: mapPalette.folder }}
+                    />
+                    <span>Folders</span>
+                    <span className="tabular-nums text-[11px] text-muted-foreground/75">
+                      {folderCount.toLocaleString()}
+                    </span>
+                  </span>
+                  <input
+                    className="h-3.5 w-3.5 accent-accent"
+                    type="checkbox"
+                    checked={showFolders}
+                    onChange={(event) => setShowFolders(event.target.checked)}
                   />
-                  Imports
-                </span>
-                <input
-                  className="h-4 w-4 accent-foreground"
-                  type="checkbox"
-                  checked={showImports}
-                  onChange={(event) => setShowImports(event.target.checked)}
-                />
-              </label>
-              <label className="flex cursor-pointer items-center justify-between gap-2 rounded px-1 py-2 text-sm text-muted-foreground hover:bg-background hover:text-foreground">
-                <span className="flex items-center gap-2">
-                  <span
-                    className="h-0.5 w-4 rounded-full"
-                    style={{ backgroundColor: mapPalette.reExportEdge }}
-                    aria-hidden="true"
+                </label>
+              </div>
+
+              <div className="border-t border-border pt-3">
+                <div className="flex items-center justify-between">
+                  <h4 className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                    Languages
+                  </h4>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next =
+                        languageFilter.size === ALL_LANGUAGES.length
+                          ? new Set<LanguageFilter>()
+                          : new Set<LanguageFilter>(ALL_LANGUAGES);
+                      setLanguageFilter(next);
+                      if (selected && !next.has(selected.language)) showOverview();
+                    }}
+                    className="text-[10px] text-muted-foreground hover:text-foreground"
+                  >
+                    {languageFilter.size === ALL_LANGUAGES.length ? 'None' : 'All'}
+                  </button>
+                </div>
+                <div className="mt-1.5 space-y-0.5">
+                  {ALL_LANGUAGES.filter((lang) => (languageCounts.get(lang) ?? 0) > 0).map(
+                    (language) => (
+                      <label
+                        key={language}
+                        className="flex cursor-pointer items-center justify-between rounded px-2 py-1.5 text-muted-foreground hover:bg-background hover:text-foreground"
+                      >
+                        <span className="flex items-center gap-2">
+                          <span
+                            className="h-2 w-2 rounded-full"
+                            style={{ backgroundColor: languageColor(language) }}
+                          />
+                          <span>{LANGUAGE_META[language].label}</span>
+                          <span className="tabular-nums text-[11px] text-muted-foreground/75">
+                            {(languageCounts.get(language) ?? 0).toLocaleString()}
+                          </span>
+                        </span>
+                        <input
+                          className="h-3.5 w-3.5 accent-accent"
+                          type="checkbox"
+                          checked={languageFilter.has(language)}
+                          onChange={() => {
+                            const next = new Set(languageFilter);
+                            if (next.has(language)) next.delete(language);
+                            else next.add(language);
+                            setLanguageFilter(next);
+                            if (selected && !next.has(selected.language)) {
+                              setSelected(null);
+                              setFocusedPath(null);
+                              setFocusedGraph(null);
+                            }
+                          }}
+                        />
+                      </label>
+                    ),
+                  )}
+                </div>
+              </div>
+
+              <div className="border-t border-border pt-3">
+                <h4 className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                  Edges
+                </h4>
+                <label className="mt-1.5 flex cursor-pointer items-center justify-between gap-2 rounded px-2 py-1.5 text-muted-foreground hover:bg-background hover:text-foreground">
+                  <span className="flex items-center gap-2">
+                    <span
+                      className="h-0.5 w-4 rounded-full"
+                      style={{ backgroundColor: mapPalette.importEdge }}
+                      aria-hidden="true"
+                    />
+                    <span>Imports</span>
+                    <span className="tabular-nums text-[11px] text-muted-foreground/75">
+                      {edgeCounts.imports.toLocaleString()}
+                    </span>
+                  </span>
+                  <input
+                    className="h-3.5 w-3.5 accent-accent"
+                    type="checkbox"
+                    checked={showImports}
+                    onChange={(event) => setShowImports(event.target.checked)}
                   />
-                  Re-exports
-                </span>
-                <input
-                  className="h-4 w-4 accent-foreground"
-                  type="checkbox"
-                  checked={showReExports}
-                  onChange={(event) => setShowReExports(event.target.checked)}
-                />
-              </label>
-              <label className="flex cursor-pointer items-center justify-between gap-2 rounded px-1 py-2 text-sm text-muted-foreground hover:bg-background hover:text-foreground">
-                <span className="flex items-center gap-2">
-                  <span
-                    className="h-0.5 w-4 rounded-full"
-                    style={{ backgroundColor: mapPalette.folderEdge }}
-                    aria-hidden="true"
+                </label>
+                <label className="flex cursor-pointer items-center justify-between gap-2 rounded px-2 py-1.5 text-muted-foreground hover:bg-background hover:text-foreground">
+                  <span className="flex items-center gap-2">
+                    <span
+                      className="w-4 border-t-2 border-dashed"
+                      style={{ borderColor: mapPalette.reExportEdge }}
+                      aria-hidden="true"
+                    />
+                    <span>Re-exports</span>
+                    <span className="tabular-nums text-[11px] text-muted-foreground/75">
+                      {edgeCounts.reExports.toLocaleString()}
+                    </span>
+                  </span>
+                  <input
+                    className="h-3.5 w-3.5 accent-accent"
+                    type="checkbox"
+                    checked={showReExports}
+                    onChange={(event) => setShowReExports(event.target.checked)}
                   />
-                  Folder contents
-                </span>
-                <input
-                  className="h-4 w-4 accent-foreground"
-                  type="checkbox"
-                  checked={showContains}
-                  onChange={(event) => setShowContains(event.target.checked)}
-                />
-              </label>
-              <div className="mt-4 border-t border-border pt-4">
-                <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                </label>
+                <label className="flex cursor-pointer items-center justify-between gap-2 rounded px-2 py-1.5 text-muted-foreground hover:bg-background hover:text-foreground">
+                  <span className="flex items-center gap-2">
+                    <span
+                      className="w-4 border-t border-dotted"
+                      style={{ borderColor: mapPalette.folderEdge }}
+                      aria-hidden="true"
+                    />
+                    <span>Folder links</span>
+                  </span>
+                  <input
+                    className="h-3.5 w-3.5 accent-accent"
+                    type="checkbox"
+                    checked={showContains}
+                    onChange={(event) => setShowContains(event.target.checked)}
+                  />
+                </label>
+              </div>
+
+              <div className="border-t border-border pt-3">
+                <h4 className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
                   Focus depth
                 </h4>
                 <div className="mt-2 grid grid-cols-3 gap-1">
@@ -1215,7 +1331,7 @@ export default function ArchitectureMap({
                         setFocusDepth(depth);
                         if (focusedPath) loadFocusedGraph(focusedPath, depth);
                       }}
-                      className={`rounded px-1.5 py-2 text-xs ${focusDepth === depth ? 'bg-sky-950 text-sky-100 ring-1 ring-sky-400/60' : 'text-muted-foreground hover:bg-background'} disabled:cursor-not-allowed disabled:opacity-40`}
+                      className={`rounded px-1.5 py-1.5 text-[11px] ${focusDepth === depth ? 'bg-background text-foreground ring-1 ring-border-strong' : 'text-muted-foreground hover:bg-background'} disabled:cursor-not-allowed disabled:opacity-40`}
                     >
                       {depth === 0 ? 'All' : `${depth} ${depth === 1 ? 'hop' : 'hops'}`}
                     </button>
@@ -1226,7 +1342,7 @@ export default function ArchitectureMap({
                     type="button"
                     aria-pressed={!focusedPath}
                     onClick={showOverview}
-                    className={`rounded px-2.5 py-1.5 text-xs ${!focusedPath ? 'bg-background text-foreground ring-1 ring-border' : 'text-muted-foreground hover:bg-background'}`}
+                    className={`rounded px-2.5 py-1 text-[11px] ${!focusedPath ? 'bg-background text-foreground ring-1 ring-border' : 'text-muted-foreground hover:bg-background'}`}
                   >
                     Overview
                   </button>
@@ -1235,7 +1351,7 @@ export default function ArchitectureMap({
                     aria-pressed={Boolean(focusedPath)}
                     disabled={!selected}
                     onClick={() => selected && chooseFile(selected.relativePath, selected.language)}
-                    className={`rounded px-2.5 py-1.5 text-xs ${focusedPath ? 'bg-background text-foreground ring-1 ring-border' : 'text-muted-foreground hover:bg-background disabled:opacity-40'}`}
+                    className={`rounded px-2.5 py-1 text-[11px] ${focusedPath ? 'bg-background text-foreground ring-1 ring-border' : 'text-muted-foreground hover:bg-background disabled:opacity-40'}`}
                   >
                     Direct links
                   </button>
@@ -1243,105 +1359,151 @@ export default function ArchitectureMap({
               </div>
             </div>
           ) : (
-            <div className="min-h-0 flex-1 overflow-auto p-2">
-              {results.length > 0 ? (
-                <div>
-                  <p className="px-2 py-1.5 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
-                    Search results
-                  </p>
-                  <ul className="divide-y divide-border">
-                    {results.map((file) => (
-                      <li key={file.relativePath}>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            chooseFile(file.relativePath, file.language);
-                            setWorkspacePane('details');
-                          }}
-                          className="w-full rounded px-2 py-2 text-left hover:bg-background"
-                        >
-                          <span className="block truncate font-mono text-xs">
-                            {file.relativePath}
-                          </span>
-                          <span className="mt-1 flex items-center gap-2 text-[11px] text-muted-foreground">
-                            <span>{LANGUAGE_META[file.language]?.short ?? file.language}</span>
-                            <span className="tabular-nums">{formatBytes(file.sizeBytes)}</span>
-                          </span>
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
+            <div className="flex min-h-0 flex-1 flex-col">
+              {/* VS Code-style Explorer quick filter */}
+              <div className="shrink-0 border-b border-border/70 px-2 py-1.5">
+                <div className="flex items-center gap-1.5 rounded border border-border bg-background px-2 py-1 focus-within:border-border-strong">
+                  <SearchIcon className="h-3 w-3 shrink-0 text-muted-foreground" />
+                  <input
+                    type="search"
+                    value={explorerFilter}
+                    onChange={(event) => setExplorerFilter(event.target.value)}
+                    placeholder="Filter files…"
+                    aria-label="Filter explorer files"
+                    className="min-w-0 flex-1 bg-transparent text-[11px] text-foreground outline-none placeholder:text-muted-foreground/70"
+                  />
                 </div>
-              ) : searching ? (
-                <p className="px-2 py-3 text-xs text-muted-foreground" role="status">
-                  Searching scanned files…
-                </p>
-              ) : searchPerformed ? (
-                <p className="px-2 py-3 text-xs text-muted-foreground">
-                  No files match “{query.trim()}”. Try part of the folder or file name.
-                </p>
-              ) : explorerGroups.length > 0 ? (
-                <>
-                  <div className="flex items-center justify-between px-2 py-1.5">
-                    <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-                      Repository files
+              </div>
+              <div className="min-h-0 flex-1 overflow-auto py-1">
+                {results.length > 0 ? (
+                  <div className="px-1">
+                    <p className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                      Search results
                     </p>
-                    <span className="text-xs tabular-nums text-muted-foreground">
-                      {visibleExplorerFileCount.toLocaleString()}
-                      {graph && ` / ${graph.totalNodes.toLocaleString()}`}
-                    </span>
+                    <ul className="space-y-0.5">
+                      {results.map((file) => (
+                        <li key={file.relativePath}>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              chooseFile(file.relativePath, file.language);
+                              setWorkspacePane('details');
+                            }}
+                            className="w-full rounded px-2 py-1.5 text-left hover:bg-background"
+                          >
+                            <span className="block truncate font-mono text-xs">
+                              {file.relativePath}
+                            </span>
+                            <span className="mt-0.5 flex items-center gap-2 text-[10px] text-muted-foreground">
+                              <span>{LANGUAGE_META[file.language]?.short ?? file.language}</span>
+                              <span className="tabular-nums">{formatBytes(file.sizeBytes)}</span>
+                            </span>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
                   </div>
-                  {explorerGroups.map((group) => (
-                    <details className="group" key={group.name} open>
-                      <summary className="flex cursor-pointer list-none items-center justify-between rounded px-2 py-1.5 text-xs font-medium text-foreground hover:bg-background">
-                        <span className="min-w-0 truncate">{group.name}</span>
-                        <span className="ml-2 text-[11px] tabular-nums text-muted-foreground">
-                          {group.files.length}
-                        </span>
-                      </summary>
-                      <ul className="ml-2 border-l border-border pl-1">
-                        {group.files.map((file) => (
-                          <li key={file.relativePath}>
-                            <button
-                              type="button"
-                              aria-current={focusedPath === file.relativePath ? 'true' : undefined}
-                              onClick={() => {
-                                chooseFile(file.relativePath, file.language);
-                                setWorkspacePane('details');
-                              }}
-                              className={`flex w-full items-center gap-2 rounded px-2 py-1 text-left text-xs hover:bg-background ${focusedPath === file.relativePath ? 'bg-background text-foreground' : 'text-muted-foreground'}`}
-                              title={file.relativePath}
-                            >
-                              <span
-                                className="h-2 w-2 shrink-0 rounded-full"
-                                style={{ backgroundColor: languageColor(file.language) }}
-                                aria-hidden="true"
-                              />
-                              <span className="min-w-0 flex-1 truncate font-mono">
-                                {file.relativePath.split('/').at(-1)}
-                              </span>
-                            </button>
-                          </li>
-                        ))}
-                      </ul>
-                    </details>
-                  ))}
-                  {explorerHasMore && (
-                    <button
-                      className="m-2 w-[calc(100%-1rem)] rounded border border-border px-3 py-2 text-xs text-muted-foreground hover:bg-background hover:text-foreground disabled:opacity-50"
-                      type="button"
-                      onClick={() => void loadMoreExplorerFiles()}
-                      disabled={explorerLoadingMore}
-                    >
-                      {explorerLoadingMore ? 'Loading files…' : 'Load more repository files'}
-                    </button>
-                  )}
-                </>
-              ) : (
-                <p className="px-2 py-3 text-xs text-muted-foreground">
-                  No files are available in this scan.
-                </p>
-              )}
+                ) : searching ? (
+                  <p className="px-3 py-3 text-xs text-muted-foreground" role="status">
+                    Searching scanned files…
+                  </p>
+                ) : searchPerformed ? (
+                  <p className="px-3 py-3 text-xs text-muted-foreground">
+                    No files match “{query.trim()}”.
+                  </p>
+                ) : explorerGroups.length > 0 ? (
+                  <>
+                    <div className="flex items-center justify-between px-3 py-1">
+                      <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                        Files ({visibleExplorerFileCount.toLocaleString()})
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setExplorerAllOpen((prev) => !prev);
+                          setExplorerTreeVersion((v) => v + 1);
+                        }}
+                        className="text-[10px] text-muted-foreground hover:text-foreground"
+                        title={explorerAllOpen ? 'Collapse all folders' : 'Expand all folders'}
+                      >
+                        {explorerAllOpen ? 'Collapse all' : 'Expand all'}
+                      </button>
+                    </div>
+                    <div className="px-1">
+                      {explorerGroups.map((group) => (
+                        <details
+                          className="group"
+                          key={`${group.name}:${explorerTreeVersion}`}
+                          open={explorerAllOpen || Boolean(explorerFilter.trim())}
+                        >
+                          <summary className="flex h-6 cursor-pointer list-none items-center gap-1.5 rounded px-1.5 text-xs text-muted-foreground hover:bg-background hover:text-foreground">
+                            <ChevronIcon
+                              direction="right"
+                              className="h-3 w-3 shrink-0 transition-transform group-open:rotate-90"
+                            />
+                            <FolderIcon className="h-3.5 w-3.5 shrink-0 text-muted-foreground/80" />
+                            <span className="min-w-0 flex-1 truncate font-medium text-foreground/90">
+                              {group.name}
+                            </span>
+                            <span className="shrink-0 text-[10px] tabular-nums text-muted-foreground/75">
+                              {group.files.length}
+                            </span>
+                          </summary>
+                          <ul className="ml-3 border-l border-border/60 pl-1">
+                            {group.files.map((file) => {
+                              const isActive =
+                                (selected?.relativePath ?? focusedPath) === file.relativePath;
+                              return (
+                                <li key={file.relativePath}>
+                                  <button
+                                    type="button"
+                                    aria-current={isActive ? 'true' : undefined}
+                                    onClick={() => {
+                                      chooseFile(file.relativePath, file.language);
+                                      setWorkspacePane('details');
+                                    }}
+                                    className={`flex h-6 w-full items-center gap-2 rounded-r border-l-2 px-2 text-left text-xs transition-colors ${
+                                      isActive
+                                        ? 'border-accent bg-accent/15 text-foreground'
+                                        : 'border-transparent text-muted-foreground hover:bg-background hover:text-foreground'
+                                    }`}
+                                    title={file.relativePath}
+                                  >
+                                    <span
+                                      className="h-1.5 w-1.5 shrink-0 rounded-full"
+                                      style={{ backgroundColor: languageColor(file.language) }}
+                                      aria-hidden="true"
+                                    />
+                                    <span className="min-w-0 flex-1 truncate font-mono text-[11.5px]">
+                                      {file.relativePath.split('/').at(-1)}
+                                    </span>
+                                  </button>
+                                </li>
+                              );
+                            })}
+                          </ul>
+                        </details>
+                      ))}
+                    </div>
+                    {explorerHasMore && (
+                      <button
+                        className="mx-2 my-2 w-[calc(100%-1rem)] rounded border border-border px-3 py-1.5 text-[11px] text-muted-foreground hover:bg-background hover:text-foreground disabled:opacity-50"
+                        type="button"
+                        onClick={() => void loadMoreExplorerFiles()}
+                        disabled={explorerLoadingMore}
+                      >
+                        {explorerLoadingMore ? 'Loading files…' : 'Load more files'}
+                      </button>
+                    )}
+                  </>
+                ) : (
+                  <p className="px-3 py-3 text-xs text-muted-foreground">
+                    {explorerFilter.trim()
+                      ? `No files match “${explorerFilter.trim()}”.`
+                      : 'No files are available in this scan.'}
+                  </p>
+                )}
+              </div>
             </div>
           )}
           {!explorerCollapsed && <div {...resizeSeparator('explorer', 1)} />}
@@ -1452,7 +1614,7 @@ export default function ArchitectureMap({
                   onClick={() => setInspectorCollapsed(false)}
                   className="hidden rounded border border-border px-2 py-1 text-xs hover:bg-card xl:block"
                 >
-                  Code
+                  Inspector
                 </button>
               )}
               {detailsCollapsed && (
@@ -1739,8 +1901,8 @@ export default function ArchitectureMap({
                         />
                       )}
                       <details className="mt-4 border-t border-border pt-3 xl:hidden" open>
-                        <summary className="cursor-pointer text-sm font-semibold">
-                          Open code inspector
+                        <summary className="cursor-pointer text-xs font-medium text-muted-foreground hover:text-foreground">
+                          Inspector
                         </summary>
                         <div className="mt-3 flex h-[min(58dvh,620px)] min-h-[280px] overflow-hidden rounded border border-border bg-background">
                           <CodeInspector

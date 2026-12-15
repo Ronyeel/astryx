@@ -460,9 +460,15 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
       ctx.stroke();
     }
 
-    // 3. World-space pass: Edges (frustum-culled, batched alpha)
+    // 3. World-space pass: Edges (frustum-culled, directional gradients on highlighted links, dashed re-exports)
     const invZoom = 1 / zoom;
-    const drawEdge = (edge: MapEdge, alpha: number, lineWidth: number, withArrow: boolean) => {
+    const drawEdge = (
+      edge: MapEdge,
+      alpha: number,
+      lineWidth: number,
+      withArrow: boolean,
+      emphasized: boolean,
+    ) => {
       const src = nodeMap.get(edge.source);
       const tgt = nodeMap.get(edge.target);
       if (!src || !tgt) return;
@@ -481,40 +487,62 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
       const dist = Math.hypot(dx, dy);
       if (dist < 1) return;
 
-      // Subtle quadratic curve for directed import edges so bidirectional links never overlap
       const ux = dx / dist;
       const uy = dy / dist;
       const startX = src.x + ux * (src.radius + 1.5);
       const startY = src.y + uy * (src.radius + 1.5);
-      const endX = tgt.x - ux * (tgt.radius + (withArrow ? 5 : 1.5));
-      const endY = tgt.y - uy * (tgt.radius + (withArrow ? 5 : 1.5));
+      const arrowGap = withArrow ? Math.min(7, 4.5 + 2 * invZoom) : 1.5;
+      const endX = tgt.x - ux * (tgt.radius + arrowGap);
+      const endY = tgt.y - uy * (tgt.radius + arrowGap);
 
-      ctx.globalAlpha = alpha;
-      ctx.strokeStyle = edge.color;
+      ctx.globalAlpha = emphasized ? 1 : alpha;
       ctx.lineWidth = lineWidth;
+      ctx.lineCap = 'round';
+
+      if (edge.kind === 'reexport') {
+        const dash = clamp(5 * invZoom, 3, 12);
+        ctx.setLineDash([dash, dash * 0.7]);
+      } else if (edge.kind === 'contains' && zoom >= 0.45) {
+        const dot = clamp(2 * invZoom, 1.5, 5);
+        ctx.setLineDash([dot, dot * 1.6]);
+      } else {
+        ctx.setLineDash([]);
+      }
+
+      if (emphasized && edge.directed && dist > 16) {
+        const grad = ctx.createLinearGradient(startX, startY, endX, endY);
+        grad.addColorStop(0, hexToRgba(edge.color, 0.35));
+        grad.addColorStop(0.55, hexToRgba(edge.color, 0.78));
+        grad.addColorStop(1, hexToRgba(edge.color, 0.98));
+        ctx.strokeStyle = grad;
+      } else {
+        ctx.strokeStyle = edge.color;
+      }
+
       ctx.beginPath();
       ctx.moveTo(startX, startY);
 
-      if (edge.directed && dist > 30) {
-        const curve = Math.min(28, dist * 0.1);
+      if (edge.directed && dist > 26) {
+        const curve = clamp(dist * 0.095, 6, 32);
         const mx = (startX + endX) * 0.5 - uy * curve;
         const my = (startY + endY) * 0.5 + ux * curve;
         ctx.quadraticCurveTo(mx, my, endX, endY);
         ctx.stroke();
 
         if (withArrow) {
+          ctx.setLineDash([]);
           const angle = Math.atan2(endY - my, endX - mx);
-          const arrowLen = Math.min(11, Math.max(5.5, 7 * invZoom * 0.65 + 4));
-          ctx.fillStyle = edge.color;
+          const arrowLen = clamp(6.5 * invZoom * 0.55 + 3.5, 4.8, 10.5);
+          ctx.fillStyle = emphasized ? hexToRgba(edge.color, 0.98) : edge.color;
           ctx.beginPath();
-          ctx.moveTo(endX + Math.cos(angle) * 2, endY + Math.sin(angle) * 2);
+          ctx.moveTo(endX + Math.cos(angle) * 2.2, endY + Math.sin(angle) * 2.2);
           ctx.lineTo(
-            endX - Math.cos(angle - 0.42) * arrowLen,
-            endY - Math.sin(angle - 0.42) * arrowLen,
+            endX - Math.cos(angle - 0.38) * arrowLen,
+            endY - Math.sin(angle - 0.38) * arrowLen,
           );
           ctx.lineTo(
-            endX - Math.cos(angle + 0.42) * arrowLen,
-            endY - Math.sin(angle + 0.42) * arrowLen,
+            endX - Math.cos(angle + 0.38) * arrowLen,
+            endY - Math.sin(angle + 0.38) * arrowLen,
           );
           ctx.closePath();
           ctx.fill();
@@ -534,19 +562,20 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
         highlightedEdges.push(edge);
         continue;
       }
-      const alpha = hoveredId ? Math.min(edge.opacity, 0.045) : edge.opacity;
-      const lw = clamp(edge.width * invZoom * 0.85, 0.45, 2.4);
-      const showArrow = edge.directed && zoom >= 0.55 && alpha >= 0.25;
-      drawEdge(edge, alpha, lw, showArrow);
+      const alpha = hoveredId ? Math.min(edge.opacity, 0.04) : edge.opacity;
+      const lw = clamp(edge.width * invZoom * 0.8, 0.45, 2.2);
+      const showArrow = edge.directed && zoom >= 0.58 && alpha >= 0.24;
+      drawEdge(edge, alpha, lw, showArrow, false);
     }
 
-    // Draw highlighted / hover-connected edges on top
+    // Draw highlighted / hover-connected edges on top with crisp directional flow gradients
     for (let i = 0; i < highlightedEdges.length; i += 1) {
       const edge = highlightedEdges[i];
-      const lw = clamp((edge.highlighted ? 2.4 : 1.8) * invZoom, 1.1, 4.2);
-      drawEdge(edge, 0.92, lw, edge.directed);
+      const lw = clamp((edge.highlighted ? 2.1 : 1.65) * invZoom, 1.0, 3.6);
+      drawEdge(edge, 0.95, lw, edge.directed, true);
     }
 
+    ctx.setLineDash([]);
     ctx.globalAlpha = 1;
 
     // 4. World-space pass: Crisp, restrained constellation nodes
