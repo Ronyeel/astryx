@@ -74,9 +74,9 @@ export function ProjectsView({
         <h1 id="projects-heading" className="text-lg font-semibold tracking-tight">
           Projects
         </h1>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
-            className="rounded-md border border-border-strong bg-card px-3 py-2 text-xs font-medium text-foreground transition-colors hover:bg-card-subtle disabled:opacity-45"
+            className="btn btn-secondary"
             type="button"
             onClick={onOpenGitHubImport}
             disabled={busy || hasRunningAnalysis || hasRuntimeError}
@@ -84,7 +84,7 @@ export function ProjectsView({
             {githubConnected ? 'GitHub repos' : 'Sign in with GitHub'}
           </button>
           <button
-            className="rounded-md bg-foreground px-3.5 py-2 text-xs font-medium text-background transition-opacity hover:opacity-90 disabled:opacity-45"
+            className="btn btn-primary"
             type="button"
             onClick={onAddProject}
             disabled={busy || hasRunningAnalysis || hasRuntimeError}
@@ -104,7 +104,7 @@ export function ProjectsView({
               Add a local folder to automatically index its files, symbols, and dependency graph.
             </p>
             <button
-              className="mt-4 rounded-md border border-border-strong bg-background px-3.5 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-card-subtle disabled:opacity-45"
+              className="btn btn-secondary mt-4"
               type="button"
               onClick={onAddProject}
               disabled={busy || hasRunningAnalysis || hasRuntimeError}
@@ -136,14 +136,14 @@ export function ProjectsView({
                       {project.rootPath}
                     </p>
                   </div>
-                  <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
+                  <div className="flex shrink-0 flex-wrap items-center gap-2 sm:justify-end">
                     {confirmRemoveId === project.id ? (
                       <>
-                        <span className="text-xs text-muted-foreground">
+                        <span className="w-full text-xs text-muted-foreground sm:w-auto">
                           Remove from list? Files stay untouched.
                         </span>
                         <button
-                          className="rounded-md border border-rose-500/40 bg-rose-950/30 px-2.5 py-1.5 text-xs font-medium text-rose-200 hover:bg-rose-950/50 disabled:opacity-50"
+                          className="btn btn-sm btn-danger"
                           type="button"
                           disabled={busy || hasRunningAnalysis}
                           onClick={() => onRemoveProject(project.id)}
@@ -151,7 +151,7 @@ export function ProjectsView({
                           Remove
                         </button>
                         <button
-                          className="rounded-md border border-border px-2.5 py-1.5 text-xs text-muted-foreground hover:text-foreground"
+                          className="btn btn-sm btn-ghost"
                           type="button"
                           onClick={() => onConfirmRemove(null)}
                         >
@@ -162,7 +162,7 @@ export function ProjectsView({
                       <>
                         {!isCurrent && (
                           <button
-                            className="rounded-md border border-border-strong bg-background px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-card disabled:opacity-45"
+                            className="btn btn-sm btn-secondary"
                             type="button"
                             disabled={busy || hasRunningAnalysis}
                             onClick={() => onOpenProject(project.id)}
@@ -182,7 +182,7 @@ export function ProjectsView({
                                 current === project.id ? null : project.id,
                               )
                             }
-                            className={`flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-background hover:text-foreground disabled:opacity-45 ${isMenuOpen ? 'bg-background text-foreground' : ''}`}
+                            className={`btn-icon ${isMenuOpen ? 'bg-card text-foreground' : ''}`}
                           >
                             <MoreVerticalIcon className="h-4 w-4" />
                           </button>
@@ -200,7 +200,7 @@ export function ProjectsView({
                                   setOpenMenuId(null);
                                   onViewOverview(project.id);
                                 }}
-                                className="flex w-full items-center px-3 py-1.5 text-left text-xs text-foreground transition-colors hover:bg-card-subtle disabled:opacity-45"
+                                className="menu-item"
                               >
                                 View overview
                               </button>
@@ -212,7 +212,7 @@ export function ProjectsView({
                                   setOpenMenuId(null);
                                   onRescanProject(project.id);
                                 }}
-                                className="flex w-full items-center px-3 py-1.5 text-left text-xs text-foreground transition-colors hover:bg-card-subtle disabled:opacity-45"
+                                className="menu-item"
                               >
                                 Rescan
                               </button>
@@ -225,7 +225,7 @@ export function ProjectsView({
                                   setOpenMenuId(null);
                                   onConfirmRemove(project.id);
                                 }}
-                                className="flex w-full items-center px-3 py-1.5 text-left text-xs text-rose-300 transition-colors hover:bg-rose-950/40 disabled:opacity-45"
+                                className="menu-item text-rose-300 hover:bg-rose-950/40"
                               >
                                 Remove
                               </button>
@@ -323,7 +323,7 @@ export function OverviewModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 sm:items-center sm:p-4"
+      className="modal-backdrop"
       role="dialog"
       aria-modal="true"
       aria-labelledby="overview-modal-title"
@@ -331,8 +331,8 @@ export function OverviewModal({
         if (event.target === event.currentTarget) onClose();
       }}
     >
-      <div className="flex max-h-[88dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-xl border border-border-strong bg-background shadow-2xl sm:max-h-[82vh] sm:rounded-lg">
-        <header className="flex items-start justify-between gap-3 border-b border-border px-5 py-4">
+      <div className="modal-panel">
+        <header className="flex items-start justify-between gap-3 border-b border-border px-4 py-3.5 sm:px-5 sm:py-4">
           <div className="min-w-0">
             <div className="flex items-center gap-2">
               <h2
@@ -364,13 +364,13 @@ export function OverviewModal({
             type="button"
             onClick={onClose}
             aria-label="Close overview"
-            className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-card hover:text-foreground"
+            className="btn-icon -mr-1.5 -mt-0.5"
           >
             <CloseIcon className="h-3.5 w-3.5" />
           </button>
         </header>
 
-        <div className="flex-1 overflow-y-auto px-5 py-3">
+        <div className="flex-1 overflow-y-auto px-4 py-3 sm:px-5">
           {isScanning ? (
             <p className="py-6 text-xs text-muted-foreground">
               Scanning files and building the dependency graph…
@@ -378,14 +378,14 @@ export function OverviewModal({
           ) : historyLoading && !currentSummary ? (
             <p className="py-6 text-xs text-muted-foreground">Loading project details…</p>
           ) : !currentSummary ? (
-            <div className="flex items-center justify-between gap-4 py-5">
+            <div className="flex flex-wrap items-center justify-between gap-3 py-5">
               <p className="text-xs text-muted-foreground">
                 {history.length === 0
                   ? 'This project hasn’t been scanned yet.'
                   : 'The saved scan couldn’t be loaded.'}
               </p>
               <button
-                className="shrink-0 rounded-md bg-foreground px-3 py-1.5 text-xs font-medium text-background transition-opacity hover:opacity-90 disabled:opacity-50"
+                className="btn btn-sm btn-primary"
                 type="button"
                 onClick={onRunScan}
                 disabled={busy}
@@ -546,10 +546,10 @@ export function OverviewModal({
           )}
         </div>
 
-        <footer className="flex items-center justify-between gap-2 border-t border-border bg-card-subtle px-5 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+        <footer className="flex items-center justify-between gap-2 border-t border-border bg-card-subtle px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-5">
           <button
             type="button"
-            className="text-xs text-muted-foreground transition-colors hover:text-foreground disabled:opacity-45"
+            className="btn btn-sm btn-ghost -ml-2"
             disabled={busy || isScanning}
             onClick={onRunScan}
           >
@@ -558,7 +558,7 @@ export function OverviewModal({
           <div className="flex items-center gap-2">
             <button
               type="button"
-              className="rounded-md border border-border-strong bg-card px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-background disabled:opacity-45"
+              className="btn btn-sm btn-secondary"
               disabled={!currentSummary}
               onClick={onOpenAI}
             >
@@ -566,7 +566,7 @@ export function OverviewModal({
             </button>
             <button
               type="button"
-              className="rounded-md bg-foreground px-3.5 py-1.5 text-xs font-medium text-background transition-opacity hover:opacity-90 disabled:opacity-45"
+              className="btn btn-sm btn-primary"
               disabled={!currentSummary}
               onClick={onOpenMap}
             >

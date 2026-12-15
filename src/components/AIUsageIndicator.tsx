@@ -175,7 +175,7 @@ export function AIUsageIndicator({ userId }: AIUsageIndicatorProps) {
         aria-haspopup="dialog"
         aria-label={`AI usage: ${usage.tightestPercentLeft}% remaining`}
         title={`Usage: ${usage.window5h.percentLeft}% left (5h), ${usage.weekly.percentLeft}% left (weekly)`}
-        className="inline-flex items-center gap-1.5 rounded-md border border-border px-2 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:border-border-strong hover:text-foreground"
+        className="btn btn-sm btn-secondary gap-1.5 tabular-nums text-muted-foreground hover:text-foreground"
       >
         <CircularQuotaRing percentLeft={usage.tightestPercentLeft} size={13} strokeWidth={2} />
         <span className="tabular-nums">{usage.tightestPercentLeft}%</span>

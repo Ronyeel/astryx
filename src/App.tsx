@@ -342,7 +342,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => setActivePage(activeProject ? 'map' : 'projects')}
-              className="flex shrink-0 items-center gap-1.5 rounded py-0.5 pr-1 text-left hover:text-foreground"
+              className="flex shrink-0 items-center gap-1.5 rounded-md py-0.5 pr-1 text-left hover:text-foreground"
               title="ASTRYX"
             >
               <img className="h-5 w-5 object-contain" src={brandLogo} alt="" />
@@ -350,13 +350,13 @@ export default function App() {
             </button>
             {activeProject && (
               <>
-                <span className="text-border-strong select-none text-xs" aria-hidden="true">
+                <span className="select-none text-xs text-border-strong" aria-hidden="true">
                   /
                 </span>
                 <button
                   type="button"
                   onClick={() => setActivePage('projects')}
-                  className="min-w-0 max-w-36 truncate rounded px-1.5 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-card hover:text-foreground sm:max-w-64"
+                  className="min-w-0 max-w-36 truncate rounded-md px-1.5 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-card hover:text-foreground sm:max-w-64"
                   title={activeProject.rootPath}
                 >
                   {activeProject.displayName}
@@ -376,7 +376,7 @@ export default function App() {
           <div className="flex shrink-0 items-center gap-2">
             {activeProject && (
               <button
-                className="inline-flex items-center gap-1.5 rounded border border-border bg-card px-2 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:border-border-strong hover:text-foreground disabled:opacity-45"
+                className="btn btn-sm btn-secondary text-muted-foreground hover:text-foreground"
                 type="button"
                 aria-label={isScanningActiveProject ? 'Scanning project' : 'Rescan project'}
                 title={isScanningActiveProject ? 'Scanning project' : 'Rescan project'}
@@ -479,7 +479,7 @@ export default function App() {
             </div>
           </div>
           <button
-            className="rounded-md border border-border px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:border-border-strong hover:text-foreground"
+            className="btn btn-sm btn-secondary"
             type="button"
             onClick={() => void handleCancelAnalysis()}
           >
@@ -499,14 +499,14 @@ export default function App() {
       >
         {projectError && (
           <div
-            className="mb-5 flex shrink-0 flex-wrap items-center justify-between gap-3 rounded-lg border border-rose-500/30 bg-rose-950/20 px-4 py-3 text-sm text-rose-200"
+            className={`alert-error flex shrink-0 flex-wrap items-center justify-between gap-3 ${isFullHeightPage ? 'm-2 sm:mx-0 sm:mt-0' : 'mb-5'}`}
             role="alert"
           >
-            <span>{projectError}</span>
+            <span className="min-w-0 break-words">{projectError}</span>
             {activeProject && !analysisProjectId && (
               <button
                 type="button"
-                className="rounded-md border border-rose-500/40 px-2.5 py-1 text-xs font-medium text-rose-100 hover:bg-rose-950/40"
+                className="btn btn-sm btn-danger"
                 onClick={() => void handleOpenProject(activeProject.id)}
               >
                 Retry
@@ -543,14 +543,14 @@ export default function App() {
               !historyLoading &&
               !isScanningActiveProject &&
               activePage !== 'ai' && (
-                <div className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-border bg-card px-5 py-4">
+                <div className="m-2 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card px-4 py-3 sm:m-0">
                   <p className="text-sm text-muted-foreground">
                     {analysisHistory.length === 0
                       ? 'No scan has been saved for this project yet.'
                       : 'The saved scan could not be loaded.'}
                   </p>
                   <button
-                    className="rounded-md bg-foreground px-3.5 py-1.5 text-xs font-medium text-background transition-opacity hover:opacity-90 disabled:opacity-50"
+                    className="btn btn-primary"
                     type="button"
                     onClick={() => void handleAnalyzeProject()}
                     disabled={Boolean(analysisProjectId) || busy}
@@ -565,10 +565,7 @@ export default function App() {
                 {activePage === 'ai' && (
                   <Suspense
                     fallback={
-                      <p
-                        className="rounded-lg border border-border bg-card px-4 py-5 text-sm text-muted-foreground"
-                        role="status"
-                      >
+                      <p className="px-4 py-6 text-sm text-muted-foreground" role="status">
                         Loading Architecture AI…
                       </p>
                     }
@@ -586,10 +583,7 @@ export default function App() {
                 {activePage === 'map' && (
                   <Suspense
                     fallback={
-                      <p
-                        className="mt-4 rounded-lg border border-border bg-card px-4 py-5 text-sm text-muted-foreground"
-                        role="status"
-                      >
+                      <p className="px-4 py-6 text-sm text-muted-foreground" role="status">
                         Loading dependency map…
                       </p>
                     }
@@ -608,14 +602,14 @@ export default function App() {
             {activePage === 'ai' &&
               analysisSummary?.projectId !== activeProject.id &&
               !isScanningActiveProject && (
-                <section className="mx-auto mt-8 w-full max-w-lg rounded-lg border border-border bg-card p-6">
+                <section className="mx-3 my-auto w-auto max-w-md self-center rounded-lg border border-border bg-card p-5 sm:mx-auto sm:w-full sm:p-6">
                   <h2 className="text-base font-semibold">Scan required for AI analysis</h2>
-                  <p className="mt-1.5 max-w-xl text-sm leading-6 text-muted-foreground">
+                  <p className="mt-1.5 text-sm leading-6 text-muted-foreground">
                     Run a local scan first so ASTRYX can answer questions using your project&apos;s
                     dependency graph and source evidence.
                   </p>
                   <button
-                    className="mt-4 rounded-md bg-foreground px-3.5 py-2 text-xs font-medium text-background transition-opacity hover:opacity-90 disabled:opacity-50"
+                    className="btn btn-primary mt-4"
                     type="button"
                     onClick={() => void handleAnalyzeProject()}
                     disabled={Boolean(analysisProjectId) || busy}
@@ -627,45 +621,6 @@ export default function App() {
           </div>
         )}
       </section>
-
-      {githubImportOpen && (
-        <Suspense fallback={null}>
-          <GitHubImportModal
-            open={githubImportOpen}
-            busy={busy || Boolean(analysisProjectId)}
-            onClose={() => setGithubImportOpen(false)}
-            onImported={(project) => void handleGitHubImported(project)}
-          />
-        </Suspense>
-      )}
-
-      <OverviewModal
-        open={Boolean(overviewProjectId)}
-        project={
-          overviewProjectId
-            ? (projects.find((p) => p.id === overviewProjectId) ??
-              (activeProject?.id === overviewProjectId ? activeProject : null))
-            : null
-        }
-        summary={analysisSummary}
-        history={activeProject?.id === overviewProjectId ? analysisHistory : []}
-        historyLoading={
-          historyLoading || (Boolean(overviewProjectId) && activeProject?.id !== overviewProjectId)
-        }
-        isScanning={Boolean(overviewProjectId && analysisProjectId === overviewProjectId)}
-        busy={busy || Boolean(analysisProjectId)}
-        onClose={() => setOverviewProjectId(null)}
-        onOpenMap={() => {
-          setOverviewProjectId(null);
-          setActivePage('map');
-        }}
-        onOpenAI={() => {
-          setOverviewProjectId(null);
-          setActivePage('ai');
-        }}
-        onRunScan={() => void handleAnalyzeProject(overviewProjectId ?? undefined)}
-        onOpenAnalysis={(id) => void handleOpenAnalysis(id)}
-      />
 
       {githubImportOpen && (
         <Suspense fallback={null}>

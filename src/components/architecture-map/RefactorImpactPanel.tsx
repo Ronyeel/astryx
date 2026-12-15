@@ -322,17 +322,13 @@ export function RefactorImpactPanel({
 
       {/* Footer actions */}
       <div className="mt-3 flex items-center gap-1.5 border-t border-border pt-2.5">
-        <button
-          type="button"
-          onClick={copyChecklist}
-          className="flex-1 rounded-md border border-border bg-background px-2 py-1.5 text-[11px] font-medium text-muted-foreground transition-colors hover:border-border-strong hover:text-foreground"
-        >
+        <button type="button" onClick={copyChecklist} className="btn btn-sm btn-secondary flex-1">
           {copied ? 'Copied report' : 'Copy Markdown'}
         </button>
         <button
           type="button"
           onClick={requestRefactorPlan}
-          className="flex-1 rounded-md bg-foreground px-2 py-1.5 text-[11px] font-medium text-background transition-opacity hover:opacity-90"
+          className="btn btn-sm btn-primary flex-1"
         >
           Plan with AI
         </button>

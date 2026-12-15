@@ -75,6 +75,79 @@
   }
 }
 
+/*
+ * Shared UI primitives. Keep every button, input, and alert on one scale so
+ * heights, radii, and disabled states stay consistent across the app.
+ * Touch targets grow to 36px on coarse pointers (phones/tablets).
+ */
+@layer components {
+  .btn {
+    @apply inline-flex h-8 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-3 text-xs font-medium transition-colors disabled:pointer-events-none disabled:opacity-45;
+  }
+
+  .btn-sm {
+    @apply h-7 px-2.5 text-[11px];
+  }
+
+  .btn-primary {
+    @apply bg-foreground text-background hover:bg-foreground/90;
+  }
+
+  .btn-secondary {
+    @apply border border-border-strong bg-card text-foreground hover:bg-card-subtle;
+  }
+
+  .btn-ghost {
+    @apply text-muted-foreground hover:bg-card hover:text-foreground;
+  }
+
+  .btn-danger {
+    @apply border border-rose-500/40 bg-rose-950/30 text-rose-200 hover:bg-rose-950/50;
+  }
+
+  .btn-icon {
+    @apply inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-card hover:text-foreground disabled:pointer-events-none disabled:opacity-45;
+  }
+
+  .input {
+    @apply h-8 w-full min-w-0 rounded-md border border-border bg-card px-3 text-xs text-foreground outline-none transition-colors placeholder:text-muted-foreground/70 focus:border-border-strong disabled:opacity-60;
+  }
+
+  .alert-error {
+    @apply rounded-md border border-rose-500/30 bg-rose-950/20 px-3 py-2 text-xs leading-5 text-rose-200;
+  }
+
+  .menu-item {
+    @apply flex w-full items-center px-3 py-1.5 text-left text-xs text-foreground transition-colors hover:bg-card-subtle disabled:pointer-events-none disabled:opacity-45;
+  }
+
+  .modal-backdrop {
+    @apply fixed inset-0 z-50 flex items-end justify-center bg-black/60 sm:items-center sm:p-4;
+  }
+
+  .modal-panel {
+    @apply flex max-h-[88dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-xl border border-border-strong bg-background shadow-2xl sm:max-h-[82vh] sm:rounded-lg;
+  }
+
+  @media (pointer: coarse) {
+    .btn {
+      @apply h-9;
+    }
+
+    .btn-sm {
+      @apply h-8;
+    }
+
+    .btn-icon {
+      @apply h-9 w-9;
+    }
+
+    .input {
+      @apply h-9 text-sm;
+    }
+  }
+}
+
 ::selection {
   color: #ffffff;
   background: rgb(94 168 255 / 32%);

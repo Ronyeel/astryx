@@ -454,7 +454,7 @@ export function AIWorkspace({
           </p>
           <div className="mt-5 flex flex-wrap items-center gap-2">
             <button
-              className="rounded-md bg-foreground px-4 py-2 text-xs font-medium text-background transition-opacity hover:opacity-90 disabled:opacity-45"
+              className="btn btn-primary"
               type="button"
               disabled={authBusy || authPending || !authReady || !supabase}
               onClick={() => void signIn('google')}
@@ -466,7 +466,7 @@ export function AIWorkspace({
                   : 'Continue with Google'}
             </button>
             <button
-              className="rounded-md border border-border-strong bg-background px-4 py-2 text-xs font-medium text-foreground transition-colors hover:bg-card-subtle disabled:opacity-45"
+              className="btn btn-secondary"
               type="button"
               disabled={authBusy || authPending || !authReady || !supabase}
               onClick={() => void signIn('github')}
@@ -474,11 +474,7 @@ export function AIWorkspace({
               Continue with GitHub
             </button>
             {authPending && (
-              <button
-                className="rounded-md border border-border px-3 py-2 text-xs text-muted-foreground hover:border-border-strong hover:text-foreground"
-                type="button"
-                onClick={cancelSignIn}
-              >
+              <button className="btn btn-ghost" type="button" onClick={cancelSignIn}>
                 Cancel
               </button>
             )}
@@ -490,14 +486,14 @@ export function AIWorkspace({
               </summary>
               <div className="mt-2 flex gap-2">
                 <input
-                  className="min-w-0 flex-1 rounded-md border border-border bg-background px-2.5 py-1.5 font-mono text-xs outline-none focus:border-border-strong"
+                  className="input font-mono"
                   type="url"
                   value={manualCallbackUrl}
                   onChange={(event) => setManualCallbackUrl(event.target.value)}
                   placeholder="astryx://auth/callback?code=..."
                 />
                 <button
-                  className="shrink-0 rounded-md border border-border-strong px-3 py-1.5 text-xs font-medium hover:bg-card-subtle disabled:opacity-45"
+                  className="btn btn-secondary"
                   type="button"
                   disabled={!manualCallbackUrl.trim()}
                   onClick={() => void submitManualCallback()}
@@ -508,7 +504,7 @@ export function AIWorkspace({
             </details>
           )}
           {authError && (
-            <p className="mt-4 text-xs text-rose-300" role="alert">
+            <p className="alert-error mt-4" role="alert">
               {authError}
             </p>
           )}
@@ -533,11 +529,7 @@ export function AIWorkspace({
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
           {messages.length > 0 && (
-            <button
-              className="whitespace-nowrap rounded-md px-2 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-card hover:text-foreground"
-              type="button"
-              onClick={startNewChat}
-            >
+            <button className="btn btn-sm btn-ghost" type="button" onClick={startNewChat}>
               New chat
             </button>
           )}
@@ -547,21 +539,14 @@ export function AIWorkspace({
               {session.user.email}
             </span>
           )}
-          <button
-            className="whitespace-nowrap rounded-md border border-border px-2 py-1 text-[11px] text-muted-foreground transition-colors hover:border-border-strong hover:text-foreground"
-            type="button"
-            onClick={() => void signOut()}
-          >
+          <button className="btn btn-sm btn-secondary" type="button" onClick={() => void signOut()}>
             Sign out
           </button>
         </div>
       </header>
 
       {authError && (
-        <p
-          className="mx-3 mt-2 shrink-0 rounded-md border border-rose-500/30 bg-rose-950/20 px-3 py-2 text-xs text-rose-200"
-          role="alert"
-        >
+        <p className="alert-error mx-3 mt-2 shrink-0" role="alert">
           {authError}
         </p>
       )}
@@ -760,7 +745,7 @@ export function AIWorkspace({
                           type="button"
                           disabled={loading}
                           onClick={() => void sendMessage(msg.retryText, msg.retryMode)}
-                          className="mt-2 rounded border border-rose-500/40 px-2 py-0.5 text-[11px] font-medium text-rose-100 hover:bg-rose-950/40 disabled:opacity-45"
+                          className="btn btn-sm btn-danger mt-2"
                         >
                           Retry
                         </button>
