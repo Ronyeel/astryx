@@ -39,7 +39,29 @@ pub async fn connect(database_path: &Path) -> io::Result<SqlitePool> {
 
 pub async fn migrate(pool: &SqlitePool) -> Result<(), sqlx::migrate::MigrateError> {
     repair_known_analysis_history_checksum(pool).await?;
-    MIGRATOR.run(pool).await
+
+    // Disable foreign-key checks on the migration connection so table-rebuild
+    // migrations (such as 0006_expand_analysis_file_languages) do not cascade-delete
+    // child rows in analysis_symbols / analysis_imports while swapping analysis_files.
+    let mut conn = pool
+        .acquire()
+        .await
+        .map_err(sqlx::migrate::MigrateError::Execute)?;
+    sqlx::query("PRAGMA foreign_keys = OFF")
+        .execute(&mut *conn)
+        .await
+        .map_err(sqlx::migrate::MigrateError::Execute)?;
+
+    let migration_result = MIGRATOR.run(&mut *conn).await;
+
+    let reenable_result = sqlx::query("PRAGMA foreign_keys = ON")
+        .execute(&mut *conn)
+        .await
+        .map_err(sqlx::migrate::MigrateError::Execute);
+
+    migration_result?;
+    reenable_result?;
+    Ok(())
 }
 
 async fn repair_known_analysis_history_checksum(
@@ -209,5 +231,77 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(project_count, 1, "repair should preserve project data");
+    }
+
+    #[tokio::test]
+    async fn analysis_files_accepts_all_indexed_languages_and_preserves_foreign_keys() {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .expect("in-memory SQLite should open");
+        super::migrate(&pool)
+            .await
+            .expect("migrations should succeed");
+
+        let foreign_keys_enabled: i64 = sqlx::query_scalar("PRAGMA foreign_keys")
+            .fetch_one(&pool)
+            .await
+            .expect("PRAGMA foreign_keys should be readable");
+        assert_eq!(
+            foreign_keys_enabled, 1,
+            "foreign keys must be re-enabled after migration"
+        );
+
+        sqlx::query(
+            "INSERT INTO projects (id, root_path, canonical_path, display_name) VALUES (?, ?, ?, ?)",
+        )
+        .bind("project-polyglot")
+        .bind("/work/polyglot")
+        .bind("/work/polyglot")
+        .bind("polyglot")
+        .execute(&pool)
+        .await
+        .expect("project should insert");
+
+        sqlx::query(
+            "INSERT INTO analyses (id, project_id, engine_version, status, source_file_count, parsed_file_count, symbol_count, import_count, internal_dependency_count, external_import_count, unresolved_import_count, cycle_count, files_with_errors, total_source_bytes) VALUES (?, ?, ?, 'complete', 9, 9, 0, 0, 0, 0, 0, 0, 0, 900)",
+        )
+        .bind("analysis-polyglot")
+        .bind("project-polyglot")
+        .bind("0.1.0")
+        .execute(&pool)
+        .await
+        .expect("analysis should insert");
+
+        for (path, language) in [
+            ("src/app.ts", "typescript"),
+            ("src/app.js", "javascript"),
+            ("src/main.rs", "rust"),
+            ("src/main.py", "python"),
+            ("src/main.go", "go"),
+            ("src/Main.java", "java"),
+            ("src/main.cpp", "cpp"),
+            ("src/Program.cs", "csharp"),
+            ("src/index.php", "php"),
+        ] {
+            sqlx::query(
+                "INSERT INTO analysis_files (analysis_id, relative_path, language, size_bytes, parse_eligible) VALUES (?, ?, ?, 100, 1)",
+            )
+            .bind("analysis-polyglot")
+            .bind(path)
+            .bind(language)
+            .execute(&pool)
+            .await
+            .unwrap_or_else(|error| panic!("language {language} should be accepted: {error}"));
+        }
+
+        let stored_count: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM analysis_files WHERE analysis_id = ?")
+                .bind("analysis-polyglot")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(stored_count, 9);
     }
 }
