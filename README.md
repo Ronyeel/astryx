@@ -1,8 +1,44 @@
+<div align="center">
+
+<img src="./src/assets/brand/astryx-logo.webp" alt="ASTRYX logo" width="76" height="76" />
+
 # ASTRYX
 
-**ASTRYX is a local-first, lightweight code intelligence desktop app for exploring multi-language codebases (TypeScript, JavaScript, Rust, Python, Go, Java, C/C++, C#, and PHP).**
+**Local-first, high-performance code intelligence for multi-language repositories.**
 
-Point ASTRYX at a local repository to automatically index its files, symbols, dependencies, and circular imports into a local SQLite database and explore the codebase on a custom Canvas constellation map — designed to run smoothly on modest hardware.
+Explore architecture as an interactive constellation map, measure multi-hop refactor blast radius in milliseconds, and inspect code with a native Rust analysis engine — designed to run smoothly on modest hardware.
+
+[![CI](https://github.com/Ronyeel/astryx/actions/workflows/ci.yml/badge.svg)](https://github.com/Ronyeel/astryx/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/Ronyeel/astryx?display_name=tag&color=38bdf8)](https://github.com/Ronyeel/astryx/releases)
+[![Tauri 2](https://img.shields.io/badge/Tauri-2.x-24c8db?logo=tauri&logoColor=white)](https://v2.tauri.app/)
+[![Rust](https://img.shields.io/badge/Rust-1.77%2B-dea584?logo=rust&logoColor=white)](https://www.rust-lang.org/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3178c6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+
+[Install](#install) | [Capabilities](#capabilities) | [Architecture](#architecture) | [Privacy & Security](#privacy--security) | [Development](#development) | [Contributing](#contributing)
+
+</div>
+
+---
+
+## Overview
+
+ASTRYX indexes local folders or GitHub repositories directly on your machine using a parallel Rust analysis core backed by SQLite (WAL mode). Every file, symbol, dependency edge, and circular import is persisted locally — nothing leaves your device unless you explicitly sign in and send a question in the optional AI assistant.
+
+### Supported Languages
+
+| Language             | Extensions                                       | Parser / Extractor                            |
+| -------------------- | ------------------------------------------------ | --------------------------------------------- |
+| **TypeScript / TSX** | `.ts`, `.tsx`, `.mts`, `.cts`                    | Tree-sitter + `tsconfig.json` path aliases    |
+| **JavaScript / JSX** | `.js`, `.jsx`, `.mjs`, `.cjs`                    | Tree-sitter + `jsconfig.json` path aliases    |
+| **Rust**             | `.rs`                                            | Native Rust symbol & `mod`/`use` resolver     |
+| **Python**           | `.py`, `.pyi`                                    | Native Python `def`/`class` & import resolver |
+| **Go**               | `.go`                                            | Native Go `func`/`type` & import resolver     |
+| **Java**             | `.java`                                          | Native Java class/method & import resolver    |
+| **C / C++**          | `.c`, `.h`, `.cpp`, `.cc`, `.cxx`, `.hpp`, `.hh` | Native C/C++ symbol & `#include` resolver     |
+| **C#**               | `.cs`                                            | Native C# namespace/class & `using` resolver  |
+| **PHP**              | `.php`                                           | Native PHP class/function & `use`/`require`   |
+
+---
 
 ## Install
 
@@ -12,7 +48,10 @@ Point ASTRYX at a local repository to automatically index its files, symbols, de
 curl -fsSL https://raw.githubusercontent.com/Ronyeel/astryx/main/scripts/install.sh | sh
 ```
 
-Installs the latest `.AppImage` to `~/.local/bin/astryx` and registers the desktop launcher (`astryx://`). To install a system package instead, set `ASTRYX_FORMAT=deb` or `ASTRYX_FORMAT=rpm`.
+Downloads the latest `.AppImage` (`x86_64` or `arm64`) to `~/.local/bin/astryx` and registers the desktop launcher and `astryx://` deep-link handler without requiring `sudo`.
+
+- Install as a system package instead: `ASTRYX_FORMAT=deb` or `ASTRYX_FORMAT=rpm`
+- Pin a specific version: `ASTRYX_VERSION=v0.1.0`
 
 ### Windows (PowerShell)
 
@@ -26,86 +65,100 @@ irm https://raw.githubusercontent.com/Ronyeel/astryx/main/scripts/install.ps1 | 
 powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/Ronyeel/astryx/main/scripts/install.ps1 | iex"
 ```
 
-> Installers download the latest prebuilt binary from [GitHub Releases](https://github.com/Ronyeel/astryx/releases). To pin a version, set `ASTRYX_VERSION=v0.1.0`.
+Downloads the latest Windows installer (`*-setup.exe` or `.msi`) for your architecture and launches setup.
 
-## Features
+- Silent install: `$env:ASTRYX_SILENT = "1"`
+- Pin a specific version: `$env:ASTRYX_VERSION = "v0.1.0"`
 
-- **Canvas constellation map**: Custom zero-DOM HTML5 2D Canvas graph renderer with module clustering, hover blast-radius highlighting, frustum culling, inertial panning, damped wheel zoom, and 0% idle CPU usage.
-- **Auto-scan on import**: Adding or opening a repository automatically discovers and parses supported source files with live progress and cancellation support.
-- **Multi-language Rust analysis engine**: Parallel structural analysis with Tree-sitter for `.ts`, `.tsx`, `.js`, `.jsx` (including `tsconfig.json`/`jsconfig.json` path aliases) plus fast zero-dependency extractors for **Rust, Python, Go, Java, C/C++, C#, and PHP**.
-- **Blast radius & architectural lenses**: Switch between **Default**, **Hotspots** (coupling heat-map), and **Impact** (multi-hop upstream blast radius vs. downstream dependencies), plus `Ctrl+K` / `/` instant fuzzy jump with camera fly-to.
-- **Windowed Rust syntax highlighting**: Source previews are tokenized in Rust over only the visible line window to keep the UI responsive.
-- **Persistent SQLite history**: Project registrations and analysis snapshots stay on your machine in SQLite (WAL mode).
-- **Location-aware AI assistant (optional)**: Multi-turn Gemini chat that automatically detects which file, folder, or dependency link you are inspecting on the map, backed by a free-tier model fallback pool and verified source citations.
+> Prebuilt binaries for Linux, Windows, and macOS are published on [GitHub Releases](https://github.com/Ronyeel/astryx/releases).
 
-## How It Works
+---
 
-1. Add a local repository folder from the **Projects** tab.
-2. ASTRYX canonicalizes the path, respects ignore rules, and runs a bounded parallel Tree-sitter scan in Rust.
-3. Extracted files, symbols, dependency edges, and cycle groups are stored atomically in local SQLite.
-4. Explore the codebase in the **Map** tab (Explorer, Code Inspector, Canvas Constellation, and Details), inspect metrics/history from each project's `⋮` **View overview** menu, or ask architecture questions in the **AI** tab.
+## Capabilities
 
-Local analysis runs 100% offline on your device. Nothing leaves your machine unless you explicitly sign in and send a message in the optional **AI** tab.
+### Interactive Canvas Constellation Map
 
-## Optional AI Assistant
+- Custom zero-DOM HTML5 2D Canvas graph engine with module clustering, frustum culling, inertial panning, damped wheel zoom, multi-touch pinch zoom, and 0% idle CPU usage.
+- Three architectural lenses: **Default**, **Hotspots** (coupling heat-map), and **Impact** (multi-hop upstream blast radius vs. downstream dependencies).
+- Instant fuzzy jump (`Ctrl+K` or `/`) with smooth camera fly-to.
 
-ASTRYX includes an optional read-only Gemini assistant backed by a Supabase Edge Function so end users sign in with Google and never need to manage a Gemini API key locally.
+### Refactor Impact & Blast-Radius Analysis
 
-- **Location-aware**: Automatically tracks your active file, isolated folder, or highlighted dependency edge from the **Map** tab.
-- **Bounded read-only context**: Sends at most 90 graph nodes, 140 edges, 50 key symbols, 8 cycle samples, and bounded source excerpts (up to 160 lines for the selected file), plus up to 4 read-only tool calls scoped strictly to scanned files.
-- **Model fallback**: The Edge Function cycles across a pool of free-tier Gemini Flash / Flash-Lite models with automatic cooldowns on transient 429/5xx errors.
-- **Verified citations**: Every citation returned by the model is checked in Rust against real scanned file paths and line numbers before being shown.
+- Computes a deterministic **0–100 Risk Score** (`Low`, `Moderate`, `High`, `Critical`) and percentage of the repository impacted in milliseconds with zero API calls.
+- Groups affected files by hop depth (`d=1 Direct`, `d=2 Indirect`, `d=3+ Deep`) with the exact intermediate `via` propagation file and inline `Cycle`, `Barrel`, and `Entry` flags.
+- Breaks down impacted folders/modules, generates a deterministic safety checklist, exports a ready-to-paste **Markdown PR checklist**, and integrates directly with the AI refactor planner.
 
-> Review Google's and Supabase's data handling policies before using the optional AI feature on sensitive repositories.
+### Explorer & Windowed Rust Code Inspector
 
-### Maintainer Setup (Supabase + Google OAuth)
+- VS Code-inspired file tree with genuine programming language icons, quick filtering, and collapse/expand controls.
+- Windowed syntax highlighting tokenized in Rust over only the visible line range for instant scrolling on large files.
 
-1. Copy `.env.example` to `.env` and fill in your Supabase project's public URL and publishable key:
+### Direct GitHub Sign-In & Local Import
 
-   ```sh
-   cp .env.example .env
-   ```
+- Sign in with **GitHub** (or **Google**) to browse and import public or private repositories directly via GitHub's tarball API — pure Rust (`reqwest` + `flate2`), zero `git` CLI dependency.
+- Imported repositories are extracted strictly to your local app data directory and indexed in local SQLite.
 
-2. In **Supabase Dashboard → Authentication → Providers**, enable **Google** and add your Google OAuth Client ID and Secret.
-3. In **Supabase Dashboard → Authentication → URL Configuration → Redirect URLs**, add both:
-   - `http://127.0.0.1:*/auth/callback` (ephemeral loopback server for clean browser return)
-   - `astryx://auth/callback` (desktop deep-link fallback)
-4. In **Supabase Dashboard → Edge Functions → Secrets**, set `GEMINI_API_KEY`. Never commit this key or place it in `.env`.
-5. Link and deploy the Edge Function:
+### Optional Location-Aware AI Assistant
 
-   ```sh
-   supabase link --project-ref <project-ref>
-   supabase db push
-   supabase functions deploy gemini-explain
-   ```
+- Automatically tracks your active file, isolated folder, or highlighted dependency edge from the **Map** tab.
+- Backed by an authenticated Supabase Edge Function cycling across a pool of free-tier Gemini models with automatic cooldowns on transient 429/5xx errors.
+- Every returned citation is validated in Rust against real scanned file paths and line numbers before rendering.
+- Includes a fair rolling usage quota (**40 prompts / 5h**, **200 prompts / week**) with a circular usage indicator and reset countdowns.
 
-## Privacy & Local Storage
+---
 
-- Core scanning, dependency resolution, cycle detection, and syntax highlighting run locally in Rust.
-- Project registrations and scan snapshots are stored in SQLite inside Tauri's app local data directory.
-- Rolling JSON logs are written to Tauri's app log directory.
-- Removing a project deletes only its ASTRYX metadata and saved scans; your source directory is never modified or deleted.
+## Architecture
 
-## Technology Stack
+```mermaid
+flowchart LR
+  subgraph Local["Local Machine (100% Offline Core)"]
+    UI["React 19 + TypeScript\nCanvas Constellation & Inspector"]
+    IPC["Tauri 2 IPC"]
+    Core["Rust Analysis Core\nTree-sitter, Rayon, Tar Extractor"]
+    DB[("SQLite (WAL)\nProjects & Snapshots")]
+    Repos[("Local & Imported\nRepositories")]
 
-| Layer             | Technology                                        |
-| ----------------- | ------------------------------------------------- |
-| Desktop shell     | Tauri 2                                           |
-| Frontend          | React 19, TypeScript 5.9, Tailwind CSS 4          |
-| Graph renderer    | Custom HTML5 2D Canvas engine (`GraphCanvas.tsx`) |
-| Build toolchain   | Vite 8, pnpm                                      |
-| Analysis engine   | Rust, Tree-sitter, Rayon                          |
-| Local persistence | SQLite (WAL), SQLx                                |
-| Optional AI proxy | Supabase Auth & Edge Functions, Google Gemini API |
+    UI <--> IPC
+    IPC <--> Core
+    Core <--> DB
+    Core --> Repos
+  end
 
-## Prerequisites
+  subgraph Optional["Optional Cloud Boundary"]
+    Auth["Supabase Auth\nGoogle / GitHub OAuth"]
+    Edge["Supabase Edge Function\ngemini-explain + Rolling Quota"]
+    Gemini["Google Gemini\nFree-Tier Model Pool"]
 
-- **Node.js 20.19+**
-- **pnpm 11+**
-- **Rust stable (MSRV 1.77.2+)** and Cargo
+    Auth -.-> Edge
+    Edge -.-> Gemini
+  end
+
+  IPC -. "Only when user sends an AI prompt\n(bounded excerpts, read-only)" .-> Edge
+  UI -. "OAuth via loopback\n127.0.0.1 callback" .-> Auth
+```
+
+---
+
+## Privacy & Security
+
+- **Zero repository uploads:** Local and GitHub-imported repositories stay strictly on your machine (local disk + SQLite). Neither Supabase nor any administrator can view your repositories or source code.
+- **Hardened archive extraction:** GitHub tarball imports validate every entry against path traversal (`..`), absolute paths, symlinks, file count caps, and decompressed byte caps before writing to disk.
+- **Strict Content Security Policy:** Tauri CSP locks network connections strictly to local IPC and the configured HTTPS Supabase origin, with `object-src 'none'` and `frame-ancestors 'none'`.
+- **Canonical path guards:** All file reads and AI read-only tool calls are confined to canonicalized, scanned project roots and never read `.env` or secret files.
+- **No local API keys:** End users authenticate with Google or GitHub via an ephemeral localhost loopback callback (`127.0.0.1`), keeping `GEMINI_API_KEY` isolated in Supabase Edge Function secrets.
+
+---
+
+## Development
+
+### Prerequisites
+
+- **Node.js** 20.19+
+- **pnpm** 11+
+- **Rust** stable (MSRV 1.77.2+) and Cargo
 - Platform-specific [Tauri 2 system prerequisites](https://v2.tauri.app/start/prerequisites/)
 
-## Getting Started
+### Run Locally
 
 ```sh
 git clone https://github.com/Ronyeel/astryx.git
@@ -115,13 +168,13 @@ cp .env.example .env
 pnpm tauri:dev
 ```
 
-For UI-only iteration in a browser (Tauri desktop commands require `pnpm tauri:dev`):
+For browser-only UI iteration (desktop IPC commands require `pnpm tauri:dev`):
 
 ```sh
 pnpm dev
 ```
 
-## Production Build
+### Build Release Bundles
 
 ```sh
 pnpm tauri:build
@@ -129,47 +182,70 @@ pnpm tauri:build
 
 Bundles are written to `src-tauri/target/release/bundle/`.
 
-## Development Commands
+### Maintainer Setup (Optional AI & OAuth Backend)
+
+1. Populate `.env` from `.env.example` with your Supabase project URL and publishable key.
+2. In **Supabase Dashboard → Authentication → Providers**, enable **Google** and/or **GitHub**.
+3. In **Supabase Dashboard → Authentication → URL Configuration → Redirect URLs**, add:
+   - `http://127.0.0.1:*/auth/callback`
+   - `astryx://auth/callback`
+4. In **Supabase Dashboard → Edge Functions → Secrets**, set `GEMINI_API_KEY`.
+5. Push migrations and deploy the Edge Function:
+
+   ```sh
+   supabase link --project-ref <project-ref>
+   supabase db push --remote
+   supabase functions deploy gemini-explain
+   ```
+
+### Verification Commands
 
 | Command                                                                                      | Purpose                                   |
 | -------------------------------------------------------------------------------------------- | ----------------------------------------- |
 | `pnpm tauri:dev`                                                                             | Run the desktop app in development mode   |
-| `pnpm tauri:build`                                                                           | Build release desktop bundles             |
+| `pnpm tauri:build`                                                                           | Build production desktop bundles          |
 | `pnpm typecheck`                                                                             | Run TypeScript project checks             |
 | `pnpm lint`                                                                                  | Run ESLint                                |
 | `pnpm format` / `pnpm format:check`                                                          | Format or verify formatting with Prettier |
 | `cargo clippy --manifest-path src-tauri/Cargo.toml --workspace --all-targets -- -D warnings` | Lint all Rust crates                      |
 | `cargo test --manifest-path src-tauri/Cargo.toml --workspace`                                | Run Rust unit and integration tests       |
 
-## Repository Layout
+---
+
+## Repository Structure
 
 ```text
 .
+├── scripts/
+│   ├── install.sh                    Linux one-liner installer (AppImage / deb / rpm)
+│   └── install.ps1                   Windows PowerShell & CMD installer (.exe / .msi)
 ├── src/
-│   ├── App.tsx                       Main 3-tab desktop workbench shell
+│   ├── App.tsx                       Desktop workbench shell
 │   ├── components/
 │   │   ├── AIWorkspace.tsx           Location-aware multi-turn AI chat UI
-│   │   ├── architecture-map/         Canvas constellation engine, layout, code inspector
-│   │   └── workspace/                Projects list and Project Info modal
-│   ├── lib/                          Typed Tauri, Supabase, and Gemini adapters
+│   │   ├── AIUsageIndicator.tsx      Circular 5h/weekly quota indicator & popover
+│   │   ├── architecture-map/         Canvas constellation, Refactor Impact, Code Inspector, Language Icons
+│   │   └── workspace/                Projects manager, Project Info modal, GitHub import modal
+│   ├── lib/                          Typed Tauri, Supabase, Gemini, and AI quota adapters
 │   └── styles.css                    Tailwind v4 theme tokens and syntax styles
 ├── src-tauri/
-│   ├── crates/analysis-core/         Reusable Rust scanner, parser, and cycle detector
+│   ├── crates/analysis-core/         Multi-language Rust scanner, parser, and cycle detector
 │   ├── migrations/                   Local SQLite schema migrations
-│   ├── capabilities/                 Tauri window permissions
 │   └── src/
-│       ├── gemini/                   Modular AI context, tools, and HTTP client
-│       ├── analysis_*.rs             Scan orchestration, control, and SQLite store
-│       ├── highlighter.rs            Windowed JS/TS syntax highlighter
+│       ├── gemini/                   Modular AI context, read-only tools, and HTTP client
+│       ├── github.rs                 Hardened pure-Rust GitHub API & tarball extractor
+│       ├── analysis_*.rs             Scan orchestration, cancellation, and SQLite store
+│       ├── highlighter.rs            Windowed syntax highlighter
 │       ├── oauth_callback.rs         Ephemeral localhost OAuth callback server
-│       └── path_guard.rs             Safe canonical path validation
+│       └── path_guard.rs             Canonical path validation
 ├── supabase/
-│   ├── functions/gemini-explain/     Authenticated Gemini Edge Function proxy
-│   └── migrations/                   Optional Supabase database migrations
-├── .env.example                      Public Supabase client configuration template
+│   ├── functions/gemini-explain/     Authenticated Gemini proxy with rolling quota
+│   └── migrations/                   Supabase Postgres quota RPC migrations
 └── CONTRIBUTING.md                   Contribution guidelines
 ```
 
+---
+
 ## Contributing
 
-See [CONTRIBUTING.md](./CONTRIBUTING.md) for development guidelines, coding standards, and pull request expectations.
+Contributions are welcome. Please read [CONTRIBUTING.md](./CONTRIBUTING.md) for coding standards, verification steps, and pull request guidelines.
