@@ -39,7 +39,7 @@ import {
   layoutNodes,
 } from './graph-model';
 import { GraphCanvas, type GraphCanvasHandle, type GraphViewport } from './GraphCanvas';
-import { ChevronIcon, FolderIcon, SearchIcon } from './Icons';
+import { ChevronIcon, FolderIcon, MaximizeIcon, SearchIcon } from './Icons';
 import { LanguageIcon } from './LanguageIcon';
 import { ALL_LANGUAGES, LANGUAGE_META, mapPalette } from './palette';
 import { RefactorImpactPanel } from './RefactorImpactPanel';
@@ -71,10 +71,14 @@ const MAX_CACHED_SOURCES = 16;
 export default function ArchitectureMap({
   projectId,
   analysisId,
+  initialCitation,
+  onExpandAI,
   onFocusChange,
 }: {
   projectId: string;
   analysisId: string;
+  initialCitation?: { analysisId: string; path: string; line: number; id: number } | null;
+  onExpandAI?: () => void;
   onFocusChange?: (focus: MapFocusContext) => void;
 }) {
   const [graph, setGraph] = useState<AnalysisGraph | null>(null);
@@ -1045,6 +1049,18 @@ export default function ArchitectureMap({
     loadFocusedGraph(path);
   };
 
+  const appliedCitationIdRef = useRef<number | null>(null);
+  const chooseFileRef = useRef(chooseFile);
+  chooseFileRef.current = chooseFile;
+  useEffect(() => {
+    if (!initialCitation || loading || initialCitation.analysisId !== analysisId) return;
+    if (appliedCitationIdRef.current === initialCitation.id) return;
+    appliedCitationIdRef.current = initialCitation.id;
+    chooseFileRef.current(initialCitation.path);
+    setInspectorCollapsed(false);
+    setCitationTarget({ path: initialCitation.path, line: initialCitation.line });
+  }, [analysisId, initialCitation, loading]);
+
   const showOverview = () => {
     relationStartViewport.current = null;
     setHighlightedRelation(null);
@@ -1977,18 +1993,31 @@ export default function ArchitectureMap({
                 )}
               </button>
             </div>
-            <button
-              aria-label="Collapse details panel"
-              className="rounded p-1 text-muted-foreground hover:bg-card hover:text-foreground"
-              title="Collapse details"
-              type="button"
-              onClick={() => {
-                setDetailsCollapsed(true);
-                setWorkspacePane('map');
-              }}
-            >
-              <ChevronIcon direction="right" className="h-3.5 w-3.5" />
-            </button>
+            <div className="flex items-center gap-1">
+              {workspacePane === 'ai' && onExpandAI && (
+                <button
+                  type="button"
+                  onClick={onExpandAI}
+                  aria-label="Open AI in full view"
+                  title="Expand AI"
+                  className="rounded p-1 text-muted-foreground hover:bg-card hover:text-foreground"
+                >
+                  <MaximizeIcon className="h-3.5 w-3.5" />
+                </button>
+              )}
+              <button
+                aria-label="Collapse details panel"
+                className="rounded p-1 text-muted-foreground hover:bg-card hover:text-foreground"
+                title="Collapse details"
+                type="button"
+                onClick={() => {
+                  setDetailsCollapsed(true);
+                  setWorkspacePane('map');
+                }}
+              >
+                <ChevronIcon direction="right" className="h-3.5 w-3.5" />
+              </button>
+            </div>
           </div>
           <div
             className={`min-h-0 min-w-0 flex-1 ${workspacePane === 'ai' ? 'overflow-hidden' : 'overflow-auto'}`}

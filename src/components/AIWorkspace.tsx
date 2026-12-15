@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { useAiActivity } from '@/lib/ai-activity';
+import { MinimizeIcon } from '@/components/architecture-map/Icons';
 import type { ScannedFile } from '@/lib/analysis';
 import { searchAnalysisFiles } from '@/lib/analysis';
 import { readErrorMessage } from '@/lib/format';
@@ -31,6 +32,7 @@ type AIWorkspaceProps = {
   mapFocus?: MapFocusContext | null;
   layout?: 'workspace' | 'compact';
   externalDraft?: { id: number; text: string; mode: GeminiMode } | null;
+  onExitFullscreen?: () => void;
   onSelectCitation?: (path: string, line: number) => void;
 };
 
@@ -63,6 +65,7 @@ const MODE_OPTIONS: { id: GeminiMode; label: string }[] = [
 ];
 
 const threadStore = new Map<string, ChatMessage[]>();
+const draftStore = new Map<string, { question: string; mode: GeminiMode }>();
 
 function threadKey(projectId: string, analysisId: string): string {
   return `${projectId}:${analysisId}`;
@@ -76,6 +79,7 @@ export function AIWorkspace({
   mapFocus,
   layout = 'workspace',
   externalDraft,
+  onExitFullscreen,
   onSelectCitation,
 }: AIWorkspaceProps) {
   const [session, setSession] = useState<Session | null>(null);
@@ -88,8 +92,12 @@ export function AIWorkspace({
   const [messages, setMessages] = useState<ChatMessage[]>(
     () => threadStore.get(threadKey(projectId, analysisId)) ?? [],
   );
-  const [question, setQuestion] = useState('');
-  const [mode, setMode] = useState<GeminiMode>('architecture');
+  const [question, setQuestion] = useState(
+    () => draftStore.get(threadKey(projectId, analysisId))?.question ?? '',
+  );
+  const [mode, setMode] = useState<GeminiMode>(
+    () => draftStore.get(threadKey(projectId, analysisId))?.mode ?? 'architecture',
+  );
   const [selectedPath, setSelectedPath] = useState<string | null>(
     mapFocus?.selectedPath ?? mapSelectedPath ?? null,
   );
@@ -127,6 +135,8 @@ export function AIWorkspace({
     askRequestIdRef.current += 1;
     const key = threadKey(projectId, analysisId);
     setMessages(threadStore.get(key) ?? []);
+    const savedDraft = draftStore.get(key);
+    setQuestion(savedDraft?.question ?? '');
     const initialPath = mapFocusRef.current?.selectedPath ?? mapSelectedPathRef.current ?? null;
     setSelectedPath(initialPath);
     setSelectedFolder(mapFocusRef.current?.selectedFolder ?? null);
@@ -136,14 +146,17 @@ export function AIWorkspace({
     setFileResults([]);
     setFileError(null);
     setLoading(false);
-    if (!initialPath) {
-      setMode((current) => (current === 'file' ? 'architecture' : current));
-    }
+    const nextMode = savedDraft?.mode ?? 'architecture';
+    setMode(!initialPath && nextMode === 'file' ? 'architecture' : nextMode);
   }, [analysisId, projectId]);
 
   useEffect(() => {
     threadStore.set(threadKey(projectId, analysisId), messages);
   }, [analysisId, messages, projectId]);
+
+  useEffect(() => {
+    draftStore.set(threadKey(projectId, analysisId), { question, mode });
+  }, [analysisId, mode, projectId, question]);
 
   useEffect(() => {
     if (mapFocus) {
@@ -296,6 +309,7 @@ export function AIWorkspace({
       clearGitHubAccessToken();
       clearExplanationCache();
       threadStore.clear();
+      draftStore.clear();
       askRequestIdRef.current += 1;
       setLoading(false);
       setMessages([]);
@@ -544,6 +558,17 @@ export function AIWorkspace({
           <button className="btn btn-sm btn-secondary" type="button" onClick={() => void signOut()}>
             Sign out
           </button>
+          {!compact && onExitFullscreen && (
+            <button
+              type="button"
+              onClick={onExitFullscreen}
+              aria-label="Return to map view"
+              title="Back to map"
+              className="btn-icon"
+            >
+              <MinimizeIcon className="h-3.5 w-3.5" />
+            </button>
+          )}
         </div>
       </header>
 

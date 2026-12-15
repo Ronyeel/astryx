@@ -56,6 +56,12 @@ export default function App() {
   const [githubImportOpen, setGithubImportOpen] = useState(false);
   const [githubConnected, setGithubConnected] = useState(false);
   const [mapFocus, setMapFocus] = useState<MapFocusContext | null>(null);
+  const [pendingCitation, setPendingCitation] = useState<{
+    analysisId: string;
+    path: string;
+    line: number;
+    id: number;
+  } | null>(null);
   const projectRequestIdRef = useRef(0);
   const aiActivity = useAiActivity(activeProject?.id);
 
@@ -584,6 +590,16 @@ export default function App() {
                       projectName={activeProject.displayName}
                       mapSelectedPath={mapFocus?.selectedPath ?? null}
                       mapFocus={mapFocus}
+                      onExitFullscreen={() => setActivePage('map')}
+                      onSelectCitation={(path, line) => {
+                        setPendingCitation({
+                          analysisId: analysisSummary.analysisId,
+                          path,
+                          line,
+                          id: Date.now(),
+                        });
+                        setActivePage('map');
+                      }}
                     />
                   </Suspense>
                 )}
@@ -600,6 +616,8 @@ export default function App() {
                       key={analysisSummary.analysisId}
                       projectId={activeProject.id}
                       analysisId={analysisSummary.analysisId}
+                      initialCitation={pendingCitation}
+                      onExpandAI={() => setActivePage('ai')}
                       onFocusChange={setMapFocus}
                     />
                   </Suspense>
