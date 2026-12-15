@@ -1,4 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import type { AiScanRange } from '@/lib/ai-activity';
 import type {
   AnalysisGraph,
   AnalysisGraphNode,
@@ -15,25 +16,33 @@ const CodeLineRow = memo(function CodeLineRow({
   line,
   isImport,
   isCitation,
-  citationRef,
+  isAiScanned,
+  lineRef,
 }: {
   line: HighlightedSourceLine;
   isImport: boolean;
   isCitation: boolean;
-  citationRef?: React.RefObject<HTMLLIElement | null>;
+  isAiScanned: boolean;
+  lineRef?: React.RefObject<HTMLLIElement | null>;
 }) {
   return (
     <li
-      ref={citationRef}
+      ref={lineRef}
       className={`grid grid-cols-[3rem_minmax(0,1fr)] border-l-2 pr-4 transition-colors ${
         isCitation
           ? 'border-amber-400 bg-amber-950/45'
-          : isImport
-            ? 'border-accent/80 bg-accent/[0.06] hover:bg-accent/[0.1]'
-            : 'border-transparent hover:bg-white/[0.025]'
+          : isAiScanned
+            ? 'border-accent bg-accent/[0.08]'
+            : isImport
+              ? 'border-accent/80 bg-accent/[0.06] hover:bg-accent/[0.1]'
+              : 'border-transparent hover:bg-white/[0.025]'
       }`}
     >
-      <span className="select-none border-r border-border/50 pr-2.5 text-right text-[11px] tabular-nums text-muted-foreground/65">
+      <span
+        className={`select-none border-r border-border/50 pr-2.5 text-right text-[11px] tabular-nums ${
+          isAiScanned ? 'text-accent' : 'text-muted-foreground/65'
+        }`}
+      >
         {line.lineNumber}
       </span>
       <code className="whitespace-pre pl-3 text-[#d4d4d4]">
@@ -59,6 +68,7 @@ export function CodeInspector({
   outgoingEdges,
   aiReading = false,
   aiReadingPaths,
+  aiScanRange = null,
   onSelectTab,
   onCloseTab,
   onCloseAllTabs,
@@ -75,6 +85,7 @@ export function CodeInspector({
   outgoingEdges: AnalysisGraph['edges'];
   aiReading?: boolean;
   aiReadingPaths?: ReadonlySet<string> | null;
+  aiScanRange?: AiScanRange | null;
   onSelectTab?: (tab: AnalysisGraphNode) => void;
   onCloseTab?: (relativePath: string) => void;
   onCloseAllTabs?: () => void;
@@ -82,6 +93,7 @@ export function CodeInspector({
   onCollapse?: () => void;
 }) {
   const citationRef = useRef<HTMLLIElement | null>(null);
+  const scanStartRef = useRef<HTMLLIElement | null>(null);
   const tabListRef = useRef<HTMLDivElement | null>(null);
   const activeTabRef = useRef<HTMLDivElement | null>(null);
   const [copiedPath, setCopiedPath] = useState(false);
@@ -118,16 +130,25 @@ export function CodeInspector({
   }, [citationLine, selected, source, renderedLineCount]);
 
   useEffect(() => {
+    if (aiScanRange && !citationLine) {
+      scanStartRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }, [aiScanRange, citationLine, selected?.relativePath, renderedLineCount]);
+
+  const effectiveScanEnd = aiScanRange
+    ? source
+      ? Math.min(aiScanRange.endLine, source.lineCount)
+      : aiScanRange.endLine
+    : null;
+
+  useEffect(() => {
     activeTabRef.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [selected?.relativePath, tabs.length]);
 
   const pathParts = selected ? selected.relativePath.split('/') : [];
 
   return (
-    <section
-      className={`flex h-full min-h-0 flex-col bg-background ${aiReading ? 'ai-takeover-glow' : ''}`}
-      aria-label="Inspector"
-    >
+    <section className="flex h-full min-h-0 flex-col bg-background" aria-label="Inspector">
       {/* VS Code-style multi-file editor tab strip */}
       <header className="flex h-9 shrink-0 items-stretch justify-between border-b border-border bg-card-subtle">
         {tabs.length > 0 ? (
@@ -299,6 +320,17 @@ export function CodeInspector({
               ))}
             </nav>
             <div className="flex shrink-0 items-center gap-2">
+              {aiScanRange && effectiveScanEnd !== null && (
+                <span className="inline-flex items-center gap-1.5 rounded bg-accent/15 px-1.5 py-0.5 font-mono text-[10px] font-medium text-accent">
+                  <span
+                    className="ai-sonar-dot h-1.5 w-1.5 rounded-full bg-accent"
+                    aria-hidden="true"
+                  />
+                  <span>
+                    Scanning L{aiScanRange.startLine}–{effectiveScanEnd}
+                  </span>
+                </span>
+              )}
               <span className="tabular-nums text-[10px] text-muted-foreground">
                 {source
                   ? `${source.lineCount.toLocaleString()} lines`
@@ -330,18 +362,31 @@ export function CodeInspector({
             </p>
           ) : source ? (
             <>
-              <div className="min-h-0 flex-1 overflow-auto overscroll-contain bg-background">
+              <div
+                className={`min-h-0 flex-1 overflow-auto overscroll-contain bg-background ${
+                  aiScanRange ? 'ai-code-scanner' : ''
+                }`}
+              >
                 <ol className="min-w-max py-2 font-mono text-[12.5px] leading-[1.55]">
                   {source.lines.map((line) => {
                     const isImport = line.isImportOrExport && importLines.has(line.lineNumber);
                     const isCitation = citationLine === line.lineNumber;
+                    const isAiScanned = Boolean(
+                      aiScanRange &&
+                      line.lineNumber >= aiScanRange.startLine &&
+                      line.lineNumber <= (effectiveScanEnd ?? aiScanRange.endLine),
+                    );
+                    const isScanAnchor = Boolean(
+                      aiScanRange && line.lineNumber === aiScanRange.startLine,
+                    );
                     return (
                       <CodeLineRow
                         key={line.lineNumber}
                         line={line}
                         isImport={isImport}
                         isCitation={isCitation}
-                        citationRef={isCitation ? citationRef : undefined}
+                        isAiScanned={isAiScanned}
+                        lineRef={isCitation ? citationRef : isScanAnchor ? scanStartRef : undefined}
                       />
                     );
                   })}

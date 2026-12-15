@@ -164,8 +164,10 @@ export async function explainCodebase(request: {
     active: true,
     kind: request.selectedPath ? 'read' : 'graph',
     target: request.selectedPath ?? request.selectedFolder ?? null,
+    lineStart: request.selectedPath ? 1 : null,
+    lineEnd: request.selectedPath ? 160 : null,
     label: request.selectedPath
-      ? `Reading ${request.selectedPath}`
+      ? `Scanning ${request.selectedPath}`
       : request.selectedFolder
         ? `Inspecting module ${request.selectedFolder}/`
         : 'Scanning project graph…',

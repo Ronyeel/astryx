@@ -533,6 +533,10 @@ export default function ArchitectureMap({
   const aiReadingSelected = Boolean(
     aiActivity.active && selected && aiTargetSet?.has(selected.relativePath),
   );
+  const aiActiveScanRange =
+    aiActivity.active && selected && aiActivity.readingFile === selected.relativePath
+      ? aiActivity.readingRange
+      : null;
   const maxFileDegree = useMemo(() => {
     let max = 0;
     for (const file of filteredFiles) {
@@ -678,6 +682,31 @@ export default function ArchitectureMap({
     () => new Map((activeGraph?.nodes ?? []).map((node) => [node.relativePath, node])),
     [activeGraph],
   );
+
+  // When AI reads a file, open it as a tab in Code Inspector and highlight the scanned block
+  // without altering the user's current constellation camera/focus.
+  useEffect(() => {
+    const readingPath = aiActivity.active ? aiActivity.readingFile : null;
+    if (!readingPath) return;
+
+    const knownFile = filesByPath.get(readingPath);
+    const nextFile: AnalysisGraphNode = knownFile ?? {
+      relativePath: readingPath,
+      language: 'typescript',
+      sizeBytes: 0,
+      inDegree: 0,
+      outDegree: 0,
+    };
+    setInspectorCollapsed(false);
+    setSelected((current) => (current?.relativePath === readingPath ? current : nextFile));
+    setOpenTabs((current) => {
+      if (current.some((tab) => tab.relativePath === readingPath)) {
+        return current;
+      }
+      const next = [...current, nextFile];
+      return next.length > MAX_OPEN_TABS ? next.slice(next.length - MAX_OPEN_TABS) : next;
+    });
+  }, [aiActivity.active, aiActivity.readingFile, filesByPath]);
   const explorerGroups = useMemo(() => {
     const term = explorerFilter.trim().toLowerCase();
     return groupFiles(
@@ -1669,6 +1698,7 @@ export default function ArchitectureMap({
               outgoingEdges={outgoingEdges}
               aiReading={aiReadingSelected}
               aiReadingPaths={aiTargetSet}
+              aiScanRange={aiActiveScanRange}
               onSelectTab={(tab) => {
                 chooseFile(tab.relativePath, tab.language);
               }}
@@ -1778,32 +1808,10 @@ export default function ArchitectureMap({
             </div>
           </div>
           <div
-            className={`code-graph-canvas relative min-h-0 flex-1 ${focusedPath || selectedFolder ? 'has-file-focus' : ''} ${!focusedPath && !selectedFolder ? 'is-overview-map' : ''} ${aiActivity.active ? 'ai-takeover-glow' : ''}`}
+            className={`code-graph-canvas relative min-h-0 flex-1 ${focusedPath || selectedFolder ? 'has-file-focus' : ''} ${!focusedPath && !selectedFolder ? 'is-overview-map' : ''}`}
             ref={graphCanvasRef}
             aria-label="Interactive file dependency graph"
           >
-            {aiActivity.active && (
-              <>
-                <span
-                  className="ai-scan-track pointer-events-none absolute inset-x-0 top-0 z-20 h-[2px] bg-border/40"
-                  aria-hidden="true"
-                />
-                <div
-                  className="pointer-events-none absolute right-3 top-3 z-20 flex max-w-[calc(100%-1.5rem)] items-center gap-2 rounded-md border border-accent/40 bg-card/95 px-2.5 py-1.5 text-xs shadow-lg"
-                  role="status"
-                  aria-live="polite"
-                >
-                  <span
-                    className="ai-sonar-dot h-2 w-2 shrink-0 rounded-full bg-accent"
-                    aria-hidden="true"
-                  />
-                  <span className="shrink-0 font-medium text-accent">AI</span>
-                  <span className="min-w-0 truncate font-mono text-[11px] text-foreground">
-                    {aiActivity.current?.label ?? 'Inspecting codebase…'}
-                  </span>
-                </div>
-              </>
-            )}
             {(focusedPath || selectedFolder || overviewHighlightPath) && (
               <div
                 className="absolute left-3 top-3 z-20 flex max-w-[calc(100%-1.5rem)] items-center gap-2 rounded-md border border-border-strong bg-card/95 px-2.5 py-1.5 text-xs shadow-md"
@@ -2079,6 +2087,7 @@ export default function ArchitectureMap({
                             outgoingEdges={outgoingEdges}
                             aiReading={aiReadingSelected}
                             aiReadingPaths={aiTargetSet}
+                            aiScanRange={aiActiveScanRange}
                             onSelectTab={(tab) => {
                               chooseFile(tab.relativePath, tab.language);
                             }}

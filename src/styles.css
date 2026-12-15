@@ -191,6 +191,48 @@
       transparent
     );
   }
+
+  /* GitNexus-style vertical scan beam inside the Code Inspector */
+  .ai-code-scanner {
+    position: relative;
+  }
+
+  .ai-code-scanner::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 0;
+    height: 44px;
+    pointer-events: none;
+    background: linear-gradient(
+      180deg,
+      transparent,
+      rgb(94 168 255 / 14%) 55%,
+      rgb(94 168 255 / 26%) 95%,
+      transparent
+    );
+    border-bottom: 1px solid rgb(94 168 255 / 55%);
+    animation: ai-code-vertical-scan 2.2s ease-in-out infinite;
+    will-change: transform;
+  }
+}
+
+@keyframes ai-code-vertical-scan {
+  0% {
+    transform: translateY(-20%);
+    opacity: 0;
+  }
+  12% {
+    opacity: 1;
+  }
+  88% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(420%);
+    opacity: 0;
+  }
 }
 
 @keyframes ai-scan-sweep {
@@ -215,7 +257,8 @@
 
 @media (prefers-reduced-motion: reduce) {
   .ai-scan-track::after,
-  .ai-sonar-dot::after {
+  .ai-sonar-dot::after,
+  .ai-code-scanner::after {
     animation: none;
   }
 }

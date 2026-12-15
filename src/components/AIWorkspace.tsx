@@ -854,18 +854,10 @@ export function AIWorkspace({
 
               {loading && (
                 <div className="flex min-w-0 items-start gap-2.5" role="status" aria-live="polite">
-                  <div className="relative mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-full border border-accent/40 bg-card">
+                  <div className="mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-full border border-border bg-card">
                     <img className="h-3.5 w-3.5 object-contain" src={brandLogo} alt="" />
-                    <span
-                      className="ai-sonar-dot absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-accent"
-                      aria-hidden="true"
-                    />
                   </div>
-                  <div className="ai-takeover-glow relative min-w-0 flex-1 overflow-hidden rounded-lg border border-border-strong bg-card px-3 py-2.5">
-                    <span
-                      className="ai-scan-track pointer-events-none absolute inset-x-0 top-0 h-[2px] bg-border"
-                      aria-hidden="true"
-                    />
+                  <div className="min-w-0 flex-1 rounded-lg border border-border bg-card px-3 py-2.5">
                     <div className="flex min-w-0 items-center gap-2">
                       <span className="shrink-0 rounded bg-accent/15 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-accent">
                         {activityBadge(aiActivity.current?.kind ?? 'graph')}

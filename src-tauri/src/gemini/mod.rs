@@ -93,9 +93,12 @@ pub struct AiActivityEvent {
     pub active: bool,
     pub kind: &'static str,
     pub target: Option<String>,
+    pub line_start: Option<usize>,
+    pub line_end: Option<usize>,
     pub label: String,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn emit_ai_activity(
     app: &AppHandle,
     project_id: &str,
@@ -103,6 +106,7 @@ pub(super) fn emit_ai_activity(
     active: bool,
     kind: &'static str,
     target: Option<&str>,
+    line_range: Option<(usize, usize)>,
     label: impl Into<String>,
 ) {
     let _ = app.emit(
@@ -113,6 +117,8 @@ pub(super) fn emit_ai_activity(
             active,
             kind,
             target: target.map(str::to_owned),
+            line_start: line_range.map(|(start, _)| start),
+            line_end: line_range.map(|(_, end)| end),
             label: label.into(),
         },
     );
@@ -127,7 +133,16 @@ pub async fn explain_codebase(
     let project_id = request.project_id.clone();
     let analysis_id = request.analysis_id.clone();
     let result = explain_codebase_inner(&app, &state, request).await;
-    emit_ai_activity(&app, &project_id, &analysis_id, false, "done", None, "Done");
+    emit_ai_activity(
+        &app,
+        &project_id,
+        &analysis_id,
+        false,
+        "done",
+        None,
+        None,
+        "Done",
+    );
     result
 }
 
@@ -193,6 +208,7 @@ async fn explain_codebase_inner(
         true,
         "graph",
         selected_folder.as_deref().or(selected_path.as_deref()),
+        None,
         match (selected_folder.as_deref(), selected_path.as_deref()) {
             (_, Some(path)) => format!("Inspecting graph around {path}"),
             (Some(folder), _) => format!("Inspecting module {folder}/"),
@@ -254,7 +270,7 @@ async fn explain_codebase_inner(
             .map(|node| (node.relative_path.clone(), MAX_HUB_EXCERPT_LINES))
             .collect()
     };
-    for (path, _) in &excerpt_targets {
+    for (path, max_lines) in &excerpt_targets {
         emit_ai_activity(
             app,
             &project_id,
@@ -262,6 +278,7 @@ async fn explain_codebase_inner(
             true,
             "read",
             Some(path.as_str()),
+            Some((1, *max_lines)),
             format!("Reading {path}"),
         );
     }
@@ -282,6 +299,23 @@ async fn explain_codebase_inner(
         .await
         .unwrap_or_default()
     };
+    for (excerpt, max_lines) in &source_excerpts {
+        let total_lines = excerpt
+            .content
+            .lines()
+            .count()
+            .clamp(1, (*max_lines).max(1));
+        emit_ai_activity(
+            app,
+            &project_id,
+            &analysis_id,
+            true,
+            "read",
+            Some(excerpt.path.as_str()),
+            Some((1, total_lines)),
+            format!("Scanning {} (L1-{})", excerpt.path, total_lines),
+        );
+    }
     if let Some(path) = selected_path.as_deref() {
         if !source_excerpts
             .iter()
@@ -384,6 +418,7 @@ async fn run_explanation_session(
             true,
             "think",
             pinned_model.as_deref(),
+            None,
             if tool_round == 0 {
                 "Synthesizing architecture answer…".to_owned()
             } else {

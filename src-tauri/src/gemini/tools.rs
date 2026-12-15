@@ -86,6 +86,7 @@ pub(super) async fn run_agent_tool(
                 true,
                 "search",
                 Some(query),
+                None,
                 format!("Searching files for \"{query}\""),
             );
             let files = analysis_store::search_files(
@@ -113,6 +114,7 @@ pub(super) async fn run_agent_tool(
                 true,
                 "read",
                 Some(&relative_path),
+                Some((1, MAX_AGENT_TOOL_SOURCE_LINES)),
                 format!("Reading {relative_path}"),
             );
             if !is_scanned_file(
@@ -136,6 +138,17 @@ pub(super) async fn run_agent_tool(
 
             ctx.valid_paths.insert(relative_path.clone());
             let source_lines = excerpt.content.lines().collect::<Vec<_>>();
+            let end_line = source_lines.len().clamp(1, MAX_AGENT_TOOL_SOURCE_LINES);
+            emit_ai_activity(
+                ctx.app,
+                ctx.project_id,
+                ctx.analysis_id,
+                true,
+                "read",
+                Some(&relative_path),
+                Some((1, end_line)),
+                format!("Scanning {relative_path} (L1-{end_line})"),
+            );
             let truncated = excerpt.truncated || source_lines.len() > MAX_AGENT_TOOL_SOURCE_LINES;
             let lines = source_lines
                 .into_iter()
@@ -172,6 +185,7 @@ pub(super) async fn run_agent_tool(
                 true,
                 "inspect",
                 focus_path.as_deref(),
+                None,
                 match focus_path.as_deref() {
                     Some(path) => format!("Inspecting dependencies of {path}"),
                     None => "Inspecting project architecture".to_owned(),

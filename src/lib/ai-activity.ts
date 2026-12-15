@@ -17,6 +17,8 @@ export interface AiActivityEvent {
   active: boolean;
   kind: AiActivityKind;
   target: string | null;
+  lineStart?: number | null;
+  lineEnd?: number | null;
   label: string;
 }
 
@@ -27,11 +29,18 @@ export interface AiActivityStep {
   label: string;
 }
 
+export interface AiScanRange {
+  startLine: number;
+  endLine: number;
+}
+
 export interface AiActivityState {
   active: boolean;
   projectId: string | null;
   analysisId: string | null;
   current: AiActivityEvent | null;
+  readingFile: string | null;
+  readingRange: AiScanRange | null;
   steps: AiActivityStep[];
   visitedTargets: string[];
 }
@@ -41,6 +50,8 @@ const EMPTY_STATE: AiActivityState = {
   projectId: null,
   analysisId: null,
   current: null,
+  readingFile: null,
+  readingRange: null,
   steps: [],
   visitedTargets: [],
 };
@@ -90,11 +101,24 @@ export function publishAiActivity(event: AiActivityEvent): void {
       ? [...prevVisited.slice(-11), event.target]
       : prevVisited;
 
+  const isReadEvent = event.kind === 'read' && Boolean(event.target);
+  const readingFile = isReadEvent ? event.target : sameRun ? state.readingFile : null;
+  const readingRange: AiScanRange | null = isReadEvent
+    ? {
+        startLine: Math.max(1, event.lineStart ?? 1),
+        endLine: Math.max(event.lineStart ?? 1, event.lineEnd ?? 120),
+      }
+    : sameRun
+      ? state.readingRange
+      : null;
+
   state = {
     active: true,
     projectId: event.projectId,
     analysisId: event.analysisId,
     current: event,
+    readingFile,
+    readingRange,
     steps,
     visitedTargets,
   };
