@@ -1,4 +1,6 @@
 import { createClient, type Session } from '@supabase/supabase-js';
+import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 import { getCurrent, onOpenUrl } from '@tauri-apps/plugin-deep-link';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { readErrorMessage } from '@/lib/format';
@@ -43,10 +45,17 @@ export async function signInWithGoogle(): Promise<void> {
   if (!supabase) throw new Error('The ASTRYX AI service is not configured.');
 
   pendingError = null;
+  let redirectTo = 'astryx://auth/callback';
+  try {
+    redirectTo = await invoke<string>('start_oauth_callback_server');
+  } catch {
+    // Fall back to deep-link callback if loopback listener cannot bind.
+  }
+
   const { data, error } = await supabase.auth.signInWithOAuth({
     provider: 'google',
     options: {
-      redirectTo: 'astryx://auth/callback',
+      redirectTo,
       skipBrowserRedirect: true,
       queryParams: { prompt: 'select_account' },
     },
@@ -68,11 +77,15 @@ export async function handleGoogleAuthUrl(value: string): Promise<boolean> {
   }
 
   const normalizedPath = url.pathname.replace(/\/+$/, '');
-  const isAuthCallback =
+  const isDeepLinkCallback =
     url.protocol === 'astryx:' &&
     ((url.hostname === 'auth' && normalizedPath === '/callback') ||
       (url.hostname === '' && normalizedPath === '/auth/callback'));
-  if (!isAuthCallback) return false;
+  const isLoopbackCallback =
+    url.protocol === 'http:' &&
+    (url.hostname === '127.0.0.1' || url.hostname === 'localhost') &&
+    normalizedPath === '/auth/callback';
+  if (!isDeepLinkCallback && !isLoopbackCallback) return false;
 
   const hashParams = new URLSearchParams(url.hash.replace(/^#/, ''));
   const authError =
@@ -132,6 +145,9 @@ export function initGoogleAuthListener(): Promise<void> {
   if (listenerInitPromise) return listenerInitPromise;
 
   listenerInitPromise = (async () => {
+    await listen<string>('oauth://callback', ({ payload }) => {
+      void handleGoogleAuthUrl(payload).catch((error: unknown) => notifyError(readError(error)));
+    });
     await onOpenUrl((urls) => {
       for (const url of urls) {
         void handleGoogleAuthUrl(url).catch((error: unknown) => notifyError(readError(error)));

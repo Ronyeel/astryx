@@ -7,6 +7,7 @@ mod errors;
 mod gemini;
 mod highlighter;
 mod logging;
+mod oauth_callback;
 mod path_guard;
 mod project_store;
 
@@ -63,6 +64,7 @@ pub fn run() {
                 }
             }
             if let Some(window) = app.get_webview_window("main") {
+                let _ = window.show();
                 let _ = window.unminimize();
                 if let Err(error) = window.set_focus() {
                     tracing::warn!(%error, "Could not focus ASTRYX after a second-instance launch");
@@ -111,7 +113,8 @@ pub fn run() {
             analysis_commands::search_analysis_files,
             analysis_commands::list_analysis_files,
             analysis_commands::get_analysis_source,
-            gemini::explain_codebase
+            gemini::explain_codebase,
+            oauth_callback::start_oauth_callback_server
         ])
         .run(tauri::generate_context!())
         .expect("failed to start ASTRYX");
