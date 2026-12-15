@@ -506,6 +506,22 @@ fn analyze_file(
         return Err(());
     }
 
+    if !matches!(
+        file.language,
+        crate::scanner::SourceLanguage::TypeScript | crate::scanner::SourceLanguage::JavaScript
+    ) {
+        let source_text = std::str::from_utf8(read_buf.as_slice()).map_err(|_| ())?;
+        let (symbols, imports) =
+            crate::multi_lang::extract_non_js_file(&file.relative_path, file.language, source_text);
+        shrink_read_buf(read_buf);
+        return Ok(Some(FileAnalysis {
+            symbols,
+            imports,
+            has_syntax_errors: false,
+            truncated: false,
+        }));
+    }
+
     let Some(flavor) = flavor_for_file(&file.relative_path) else {
         return Err(());
     };

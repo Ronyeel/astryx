@@ -54,10 +54,17 @@ const EXACT_SENSITIVE_FILE_NAMES: &[&str] = &[
 
 const SENSITIVE_EXTENSIONS: &[&str] = &["pem", "key", "p12", "pfx", "jks", "keystore"];
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum SourceLanguage {
     TypeScript,
     JavaScript,
+    Rust,
+    Python,
+    Go,
+    Java,
+    Cpp,
+    CSharp,
+    Php,
 }
 
 impl SourceLanguage {
@@ -65,6 +72,13 @@ impl SourceLanguage {
         match self {
             Self::TypeScript => "typescript",
             Self::JavaScript => "javascript",
+            Self::Rust => "rust",
+            Self::Python => "python",
+            Self::Go => "go",
+            Self::Java => "java",
+            Self::Cpp => "cpp",
+            Self::CSharp => "csharp",
+            Self::Php => "php",
         }
     }
 }
@@ -378,6 +392,28 @@ fn language_for_path(path: &Path) -> Option<SourceLanguage> {
         || extension.eq_ignore_ascii_case("cjs")
     {
         Some(SourceLanguage::JavaScript)
+    } else if extension.eq_ignore_ascii_case("rs") {
+        Some(SourceLanguage::Rust)
+    } else if extension.eq_ignore_ascii_case("py") || extension.eq_ignore_ascii_case("pyi") {
+        Some(SourceLanguage::Python)
+    } else if extension.eq_ignore_ascii_case("go") {
+        Some(SourceLanguage::Go)
+    } else if extension.eq_ignore_ascii_case("java") {
+        Some(SourceLanguage::Java)
+    } else if extension.eq_ignore_ascii_case("c")
+        || extension.eq_ignore_ascii_case("h")
+        || extension.eq_ignore_ascii_case("cc")
+        || extension.eq_ignore_ascii_case("cpp")
+        || extension.eq_ignore_ascii_case("cxx")
+        || extension.eq_ignore_ascii_case("hh")
+        || extension.eq_ignore_ascii_case("hpp")
+        || extension.eq_ignore_ascii_case("hxx")
+    {
+        Some(SourceLanguage::Cpp)
+    } else if extension.eq_ignore_ascii_case("cs") {
+        Some(SourceLanguage::CSharp)
+    } else if extension.eq_ignore_ascii_case("php") {
+        Some(SourceLanguage::Php)
     } else {
         None
     }

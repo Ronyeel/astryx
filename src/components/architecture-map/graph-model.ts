@@ -7,7 +7,7 @@
  */
 import type { AnalysisGraphEdge, AnalysisGraphNode, ScannedFile } from '@/lib/analysis';
 import type { ClusterHalo, ExplorerGroup, MapEdge, MapNode } from './types';
-import { mapPalette } from './palette';
+import { languageColor, mapPalette } from './palette';
 
 const FOLDER_TREE_EDGE_LIMIT = 450;
 const FILE_CONTAINMENT_EDGE_LIMIT = 900;
@@ -67,7 +67,7 @@ function clusterColorFor(clusterId: string): string {
 }
 
 function fileColor(file: AnalysisGraphNode): string {
-  return file.language === 'javascript' ? mapPalette.javascript : mapPalette.typescript;
+  return languageColor(file.language);
 }
 
 function fileRadius(file: AnalysisGraphNode): number {

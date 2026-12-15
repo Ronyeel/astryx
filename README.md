@@ -1,6 +1,6 @@
 # ASTRYX
 
-**ASTRYX is a local-first, lightweight code intelligence desktop app for exploring JavaScript and TypeScript codebases.**
+**ASTRYX is a local-first, lightweight code intelligence desktop app for exploring multi-language codebases (TypeScript, JavaScript, Rust, Python, Go, Java, C/C++, C#, and PHP).**
 
 Point ASTRYX at a local repository to automatically index its files, symbols, dependencies, and circular imports into a local SQLite database and explore the codebase on a custom Canvas constellation map — designed to run smoothly on modest hardware.
 
@@ -8,7 +8,8 @@ Point ASTRYX at a local repository to automatically index its files, symbols, de
 
 - **Canvas constellation map**: Custom zero-DOM HTML5 2D Canvas graph renderer with module clustering, hover blast-radius highlighting, frustum culling, inertial panning, damped wheel zoom, and 0% idle CPU usage.
 - **Auto-scan on import**: Adding or opening a repository automatically discovers and parses supported source files with live progress and cancellation support.
-- **Local Rust + Tree-sitter engine**: Parallel structural analysis for `.js`, `.jsx`, `.ts`, and `.tsx` files, extracting symbols (functions, classes, methods), local/external imports, and circular dependency cycles.
+- **Multi-language Rust analysis engine**: Parallel structural analysis with Tree-sitter for `.ts`, `.tsx`, `.js`, `.jsx` (including `tsconfig.json`/`jsconfig.json` path aliases) plus fast zero-dependency extractors for **Rust, Python, Go, Java, C/C++, C#, and PHP**.
+- **Blast radius & architectural lenses**: Switch between **Default**, **Hotspots** (coupling heat-map), and **Impact** (multi-hop upstream blast radius vs. downstream dependencies), plus `Ctrl+K` / `/` instant fuzzy jump with camera fly-to.
 - **Windowed Rust syntax highlighting**: Source previews are tokenized in Rust over only the visible line window to keep the UI responsive.
 - **Persistent SQLite history**: Project registrations and analysis snapshots stay on your machine in SQLite (WAL mode).
 - **Location-aware AI assistant (optional)**: Multi-turn Gemini chat that automatically detects which file, folder, or dependency link you are inspecting on the map, backed by a free-tier model fallback pool and verified source citations.

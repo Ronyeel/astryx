@@ -8,6 +8,7 @@ import type {
 import { formatBytes } from '@/lib/format';
 import { dependencyRelationId } from './graph-model';
 import { ChevronIcon } from './Icons';
+import { LANGUAGE_META } from './palette';
 import { tokenClassName } from './syntax-highlight';
 
 const CodeLineRow = memo(function CodeLineRow({
@@ -78,7 +79,7 @@ export function CodeInspector({
         <div className="flex items-center gap-1.5">
           {selected && (
             <span className="rounded bg-card px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-              {selected.language === 'typescript' ? 'TS' : 'JS'}
+              {LANGUAGE_META[selected.language]?.short ?? selected.language}
             </span>
           )}
           {onCollapse && (

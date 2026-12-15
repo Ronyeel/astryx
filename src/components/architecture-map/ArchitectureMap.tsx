@@ -34,7 +34,7 @@ import {
 } from './graph-model';
 import { GraphCanvas, type GraphCanvasHandle, type GraphViewport } from './GraphCanvas';
 import { ChevronIcon, SearchIcon } from './Icons';
-import { mapPalette } from './palette';
+import { ALL_LANGUAGES, LANGUAGE_META, languageColor, mapPalette } from './palette';
 import type {
   ExplorerTab,
   LanguageFilter,
@@ -89,7 +89,7 @@ export default function ArchitectureMap({
   const [quickJumpOpen, setQuickJumpOpen] = useState(false);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const [languageFilter, setLanguageFilter] = useState<Set<LanguageFilter>>(
-    () => new Set(['typescript', 'javascript']),
+    () => new Set(ALL_LANGUAGES),
   );
   const [showImports, setShowImports] = useState(true);
   const [showReExports, setShowReExports] = useState(true);
@@ -1095,40 +1095,41 @@ export default function ArchitectureMap({
               </h4>
               <button
                 type="button"
-                aria-pressed={languageFilter.size === 2}
+                aria-pressed={languageFilter.size === ALL_LANGUAGES.length}
                 onClick={() => {
                   const next =
-                    languageFilter.size === 2
+                    languageFilter.size === ALL_LANGUAGES.length
                       ? new Set<LanguageFilter>()
-                      : new Set<LanguageFilter>(['typescript', 'javascript']);
+                      : new Set<LanguageFilter>(ALL_LANGUAGES);
                   setLanguageFilter(next);
                   if (selected && !next.has(selected.language)) showOverview();
                 }}
-                className="mt-2 flex w-full items-center justify-between rounded px-2 py-2.5 text-sm text-muted-foreground hover:bg-background"
+                className="mt-2 flex w-full items-center justify-between rounded px-2 py-2 text-xs text-muted-foreground hover:bg-background"
               >
-                <span>All supported files</span>
+                <span>All languages</span>
                 <span
                   className="h-2 w-2 rounded-full"
                   style={{
                     backgroundColor:
-                      languageFilter.size === 2 ? mapPalette.typescript : 'var(--border)',
+                      languageFilter.size === ALL_LANGUAGES.length
+                        ? mapPalette.typescript
+                        : 'var(--border)',
                   }}
                 />
               </button>
-              {(['typescript', 'javascript'] as const).map((language) => (
+              {ALL_LANGUAGES.filter((lang) =>
+                (graph?.nodes ?? []).some((node) => node.language === lang),
+              ).map((language) => (
                 <label
                   key={language}
-                  className="flex cursor-pointer items-center justify-between rounded px-2 py-2.5 text-sm text-muted-foreground hover:bg-background hover:text-foreground"
+                  className="flex cursor-pointer items-center justify-between rounded px-2 py-2 text-xs text-muted-foreground hover:bg-background hover:text-foreground"
                 >
                   <span className="flex items-center gap-2">
                     <span
                       className="h-2 w-2 rounded-full"
-                      style={{
-                        backgroundColor:
-                          language === 'typescript' ? mapPalette.typescript : mapPalette.javascript,
-                      }}
+                      style={{ backgroundColor: languageColor(language) }}
                     />
-                    {language === 'typescript' ? 'TypeScript' : 'JavaScript'}
+                    {LANGUAGE_META[language].label}
                   </span>
                   <input
                     className="h-4 w-4 accent-sky-300"
@@ -1263,7 +1264,7 @@ export default function ArchitectureMap({
                             {file.relativePath}
                           </span>
                           <span className="mt-1 flex items-center gap-2 text-[11px] text-muted-foreground">
-                            <span>{file.language === 'typescript' ? 'TS' : 'JS'}</span>
+                            <span>{LANGUAGE_META[file.language]?.short ?? file.language}</span>
                             <span className="tabular-nums">{formatBytes(file.sizeBytes)}</span>
                           </span>
                         </button>
@@ -1313,12 +1314,7 @@ export default function ArchitectureMap({
                             >
                               <span
                                 className="h-2 w-2 shrink-0 rounded-full"
-                                style={{
-                                  backgroundColor:
-                                    file.language === 'typescript'
-                                      ? mapPalette.typescript
-                                      : mapPalette.javascript,
-                                }}
+                                style={{ backgroundColor: languageColor(file.language) }}
                                 aria-hidden="true"
                               />
                               <span className="min-w-0 flex-1 truncate font-mono">
@@ -1685,14 +1681,9 @@ export default function ArchitectureMap({
                       <p className="mt-2 inline-flex items-center gap-2 text-xs text-muted-foreground">
                         <span
                           className="h-2 w-2 rounded-full"
-                          style={{
-                            backgroundColor:
-                              selected.language === 'typescript'
-                                ? mapPalette.typescript
-                                : mapPalette.javascript,
-                          }}
+                          style={{ backgroundColor: languageColor(selected.language) }}
                         />
-                        <span className="capitalize">{selected.language}</span>
+                        <span>{LANGUAGE_META[selected.language]?.label ?? selected.language}</span>
                         <span className="tabular-nums">{formatBytes(selected.sizeBytes)}</span>
                       </p>
                       <dl className="mt-3 space-y-2 border-t border-border pt-3 text-xs">

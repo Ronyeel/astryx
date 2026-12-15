@@ -12,9 +12,23 @@ export interface AnalysisProgressEvent {
   symbolsFound: number;
 }
 
+export type SourceLanguage =
+  'typescript' | 'javascript' | 'rust' | 'python' | 'go' | 'java' | 'cpp' | 'csharp' | 'php';
+
+export type SourceLanguage =
+  | 'typescript'
+  | 'javascript'
+  | 'rust'
+  | 'python'
+  | 'go'
+  | 'java'
+  | 'cpp'
+  | 'csharp'
+  | 'php';
+
 export interface ScannedFile {
   relativePath: string;
-  language: 'typescript' | 'javascript';
+  language: SourceLanguage;
   sizeBytes: number;
   parseEligible: boolean;
 }
@@ -50,7 +64,7 @@ export interface CircularDependencyGroup {
 
 export interface AnalysisGraphNode {
   relativePath: string;
-  language: 'typescript' | 'javascript';
+  language: SourceLanguage;
   sizeBytes: number;
   inDegree: number;
   outDegree: number;

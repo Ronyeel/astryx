@@ -1,4 +1,4 @@
-import type { AnalysisGraphNode, ScannedFile } from '@/lib/analysis';
+import type { AnalysisGraphNode, ScannedFile, SourceLanguage } from '@/lib/analysis';
 
 export type FileNodeData = {
   kind: 'file';
@@ -58,7 +58,7 @@ export type ExplorerGroup = {
   files: ScannedFile[];
 };
 
-export type LanguageFilter = 'typescript' | 'javascript';
+export type LanguageFilter = SourceLanguage;
 export type ExplorerTab = 'explorer' | 'filters';
 export type WorkspacePane = 'files' | 'map' | 'details' | 'ai';
 export type MapLens = 'default' | 'hotspots' | 'impact';

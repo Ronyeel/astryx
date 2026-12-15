@@ -136,23 +136,37 @@ fn analyze_dependencies_with_aliases(
             .copied()
             .unwrap_or(SourceLanguage::JavaScript);
 
-        let resolution_target = if reference.source.starts_with('.') {
-            match resolve_relative(
+        let resolution_target = if matches!(
+            importer_language,
+            SourceLanguage::TypeScript | SourceLanguage::JavaScript
+        ) {
+            if reference.source.starts_with('.') {
+                match resolve_relative(
+                    &reference.relative_path,
+                    &reference.source,
+                    importer_language,
+                    &known_paths,
+                    &mut base_buf,
+                    &mut candidate_buf,
+                ) {
+                    Some(target) => (ImportResolution::Internal, Some(target)),
+                    None => (ImportResolution::Unresolved, None),
+                }
+            } else {
+                resolve_aliased(
+                    &reference.source,
+                    importer_language,
+                    aliases,
+                    &known_paths,
+                    &mut base_buf,
+                    &mut candidate_buf,
+                )
+            }
+        } else {
+            resolve_non_js_import(
                 &reference.relative_path,
                 &reference.source,
                 importer_language,
-                &known_paths,
-                &mut base_buf,
-                &mut candidate_buf,
-            ) {
-                Some(target) => (ImportResolution::Internal, Some(target)),
-                None => (ImportResolution::Unresolved, None),
-            }
-        } else {
-            resolve_aliased(
-                &reference.source,
-                importer_language,
-                aliases,
                 &known_paths,
                 &mut base_buf,
                 &mut candidate_buf,
@@ -312,7 +326,7 @@ fn resolve_candidate<'a>(
 ) -> Option<&'a str> {
     let extensions = match importer_language {
         SourceLanguage::TypeScript => &TS_EXTENSIONS,
-        SourceLanguage::JavaScript => &JS_EXTENSIONS,
+        _ => &JS_EXTENSIONS,
     };
 
     if let Some(extension) = Path::new(base_buf)
@@ -361,6 +375,223 @@ fn resolve_candidate<'a>(
     }
 
     None
+}
+
+fn resolve_non_js_import<'a>(
+    importer: &str,
+    source: &str,
+    language: SourceLanguage,
+    known_paths: &HashSet<&'a str>,
+    base_buf: &mut String,
+    candidate_buf: &mut String,
+) -> (ImportResolution, Option<&'a str>) {
+    match language {
+        SourceLanguage::Rust => resolve_rust_import(importer, source, known_paths, candidate_buf),
+        SourceLanguage::Python => {
+            resolve_python_import(importer, source, known_paths, base_buf, candidate_buf)
+        }
+        SourceLanguage::Cpp => {
+            if source.starts_with('.') {
+                if let Some(parent) = Path::new(importer).parent() {
+                    if normalize_joined(parent, Path::new(source), base_buf) {
+                        if let Some(&matched) = known_paths.get(base_buf.as_str()) {
+                            return (ImportResolution::Internal, Some(matched));
+                        }
+                    }
+                }
+                (ImportResolution::Unresolved, None)
+            } else {
+                (ImportResolution::External, None)
+            }
+        }
+        SourceLanguage::Go | SourceLanguage::Java | SourceLanguage::CSharp | SourceLanguage::Php => {
+            resolve_suffix_or_relative(importer, source, language, known_paths, base_buf)
+        }
+        SourceLanguage::TypeScript | SourceLanguage::JavaScript => {
+            (ImportResolution::External, None)
+        }
+    }
+}
+
+fn resolve_rust_import<'a>(
+    importer: &str,
+    source: &str,
+    known_paths: &HashSet<&'a str>,
+    buf: &mut String,
+) -> (ImportResolution, Option<&'a str>) {
+    let importer_dir = Path::new(importer)
+        .parent()
+        .and_then(Path::to_str)
+        .unwrap_or("");
+
+    if let Some(mod_name) = source.strip_prefix("mod:") {
+        let stems: Vec<String> = if importer_dir.is_empty() {
+            vec![mod_name.to_owned()]
+        } else {
+            let mut list = vec![format!("{importer_dir}/{mod_name}")];
+            if let Some(file_stem) = Path::new(importer).file_stem().and_then(|s| s.to_str()) {
+                if file_stem != "mod" && file_stem != "lib" && file_stem != "main" {
+                    list.push(format!("{importer_dir}/{file_stem}/{mod_name}"));
+                }
+            }
+            list
+        };
+        for stem in stems {
+            for candidate in [format!("{stem}.rs"), format!("{stem}/mod.rs")] {
+                if let Some(&matched) = known_paths.get(candidate.as_str()) {
+                    return (ImportResolution::Internal, Some(matched));
+                }
+            }
+        }
+        return (ImportResolution::Unresolved, None);
+    }
+
+    let (base_dir, segments): (String, Vec<&str>) = if let Some(rest) = source.strip_prefix("crate::")
+    {
+        let crate_src = importer
+            .find("/src/")
+            .map(|idx| &importer[..idx + 4])
+            .or_else(|| importer.starts_with("src/").then_some("src"))
+            .unwrap_or(importer_dir);
+        (crate_src.to_owned(), rest.split("::").collect())
+    } else if let Some(rest) = source.strip_prefix("super::") {
+        let parent = Path::new(importer_dir)
+            .parent()
+            .and_then(Path::to_str)
+            .unwrap_or("");
+        (parent.to_owned(), rest.split("::").collect())
+    } else if let Some(rest) = source.strip_prefix("self::") {
+        (importer_dir.to_owned(), rest.split("::").collect())
+    } else {
+        return (ImportResolution::External, None);
+    };
+
+    // Walk from longest path prefix down to first segment (since last segments are often symbols).
+    for len in (1..=segments.len()).rev() {
+        let rel = segments[..len].join("/");
+        buf.clear();
+        if !base_dir.is_empty() {
+            buf.push_str(&base_dir);
+            buf.push('/');
+        }
+        buf.push_str(&rel);
+        let rs_file = format!("{buf}.rs");
+        if let Some(&matched) = known_paths.get(rs_file.as_str()) {
+            if matched != importer {
+                return (ImportResolution::Internal, Some(matched));
+            }
+        }
+        let mod_file = format!("{buf}/mod.rs");
+        if let Some(&matched) = known_paths.get(mod_file.as_str()) {
+            if matched != importer {
+                return (ImportResolution::Internal, Some(matched));
+            }
+        }
+    }
+
+    (ImportResolution::External, None)
+}
+
+fn resolve_python_import<'a>(
+    importer: &str,
+    source: &str,
+    known_paths: &HashSet<&'a str>,
+    base_buf: &mut String,
+    candidate_buf: &mut String,
+) -> (ImportResolution, Option<&'a str>) {
+    let leading_dots = source.bytes().take_while(|&b| b == b'.').count();
+    let rest = &source[leading_dots..];
+    let module_path = rest.replace('.', "/");
+
+    if leading_dots > 0 {
+        let mut dir = Path::new(importer).parent().unwrap_or_else(|| Path::new(""));
+        for _ in 1..leading_dots {
+            dir = dir.parent().unwrap_or_else(|| Path::new(""));
+        }
+        if normalize_joined(dir, Path::new(&module_path), base_buf) {
+            for suffix in [".py", "/__init__.py"] {
+                candidate_buf.clear();
+                candidate_buf.push_str(base_buf);
+                candidate_buf.push_str(suffix);
+                if let Some(&matched) = known_paths.get(candidate_buf.as_str()) {
+                    return (ImportResolution::Internal, Some(matched));
+                }
+            }
+        }
+        return (ImportResolution::Unresolved, None);
+    }
+
+    for prefix in ["", "src/"] {
+        for suffix in [".py", "/__init__.py"] {
+            candidate_buf.clear();
+            candidate_buf.push_str(prefix);
+            candidate_buf.push_str(&module_path);
+            candidate_buf.push_str(suffix);
+            if let Some(&matched) = known_paths.get(candidate_buf.as_str()) {
+                return (ImportResolution::Internal, Some(matched));
+            }
+        }
+    }
+
+    (ImportResolution::External, None)
+}
+
+fn resolve_suffix_or_relative<'a>(
+    importer: &str,
+    source: &str,
+    language: SourceLanguage,
+    known_paths: &HashSet<&'a str>,
+    base_buf: &mut String,
+) -> (ImportResolution, Option<&'a str>) {
+    if source.starts_with('.') {
+        if let Some(parent) = Path::new(importer).parent() {
+            if normalize_joined(parent, Path::new(source), base_buf) {
+                if let Some(&matched) = known_paths.get(base_buf.as_str()) {
+                    return (ImportResolution::Internal, Some(matched));
+                }
+            }
+        }
+        return (ImportResolution::Unresolved, None);
+    }
+
+    let normalized = source.replace(['.', '\\'], "/");
+    let ext = match language {
+        SourceLanguage::Java => ".java",
+        SourceLanguage::CSharp => ".cs",
+        SourceLanguage::Php => ".php",
+        SourceLanguage::Go => ".go",
+        _ => "",
+    };
+
+    if language == SourceLanguage::Go {
+        // Match Go package path suffix against a directory containing `.go` files.
+        let tail = normalized.rsplit('/').take(2).collect::<Vec<_>>();
+        let dir_hint = if tail.len() == 2 {
+            format!("/{}/{}/", tail[1], tail[0])
+        } else {
+            format!("/{}/", normalized)
+        };
+        for &path in known_paths {
+            if path != importer
+                && path.ends_with(".go")
+                && (path.contains(&dir_hint)
+                    || path.starts_with(dir_hint.trim_start_matches('/')))
+            {
+                return (ImportResolution::Internal, Some(path));
+            }
+        }
+        return (ImportResolution::External, None);
+    }
+
+    let suffix = format!("/{normalized}{ext}");
+    let exact = format!("{normalized}{ext}");
+    for &path in known_paths {
+        if path != importer && (path == exact || path.ends_with(&suffix)) {
+            return (ImportResolution::Internal, Some(path));
+        }
+    }
+
+    (ImportResolution::External, None)
 }
 
 fn load_path_aliases(root: &Path) -> PathAliases {

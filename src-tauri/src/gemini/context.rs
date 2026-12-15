@@ -64,10 +64,17 @@ pub(super) fn make_context(
     context.push_str("\nFILES (path | lang | in | out | KB):\n");
     for node in graph.nodes.iter().take(MAX_GRAPH_NODES) {
         valid_paths.insert(node.relative_path.clone());
-        let lang = if node.language == "typescript" {
-            "ts"
-        } else {
-            "js"
+        let lang = match node.language.as_str() {
+            "typescript" => "ts",
+            "javascript" => "js",
+            "rust" => "rs",
+            "python" => "py",
+            "go" => "go",
+            "java" => "java",
+            "cpp" => "cpp",
+            "csharp" => "cs",
+            "php" => "php",
+            other => other,
         };
         let kb = (node.size_bytes + 512) / 1024;
         context.push_str(&format!(

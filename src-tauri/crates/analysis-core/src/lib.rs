@@ -2,6 +2,7 @@
 
 pub mod analyzer;
 pub mod dependency;
+pub mod multi_lang;
 pub mod scanner;
 
 /// Returns the version of the analysis core API exposed to the desktop shell.
