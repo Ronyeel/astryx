@@ -62,6 +62,8 @@ const FOCUSED_NODE_LIMIT = 2_000;
 const FOCUSED_EDGE_LIMIT = 2_000;
 const EXPLORER_PAGE_SIZE = 10_000;
 const SOURCE_PAGE_SIZE = 180;
+const MAX_OPEN_TABS = 24;
+const MAX_CACHED_SOURCES = 16;
 
 export default function ArchitectureMap({
   projectId,
@@ -81,6 +83,7 @@ export default function ArchitectureMap({
   const [overviewHighlightPath, setOverviewHighlightPath] = useState<string | null>(null);
   const [highlightedRelation, setHighlightedRelation] = useState<string | null>(null);
   const [selected, setSelected] = useState<AnalysisGraphNode | null>(null);
+  const [openTabs, setOpenTabs] = useState<AnalysisGraphNode[]>([]);
   const [selectedFolder, setSelectedFolder] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<ScannedFile[]>([]);
@@ -108,6 +111,7 @@ export default function ArchitectureMap({
   const [sourceLoading, setSourceLoading] = useState(false);
   const [sourceLoadingMore, setSourceLoadingMore] = useState(false);
   const [sourceError, setSourceError] = useState<string | null>(null);
+  const sourceCacheRef = useRef<Map<string, AnalysisSource>>(new Map());
   const [citationTarget, setCitationTarget] = useState<{ path: string; line: number } | null>(null);
   const [explorerCollapsed, setExplorerCollapsed] = useState(false);
   const [inspectorCollapsed, setInspectorCollapsed] = useState(false);
@@ -190,9 +194,46 @@ export default function ArchitectureMap({
   citationTargetRef.current = citationTarget;
 
   useEffect(() => {
+    sourceCacheRef.current.clear();
+    setOpenTabs([]);
+  }, [analysisId, projectId]);
+
+  const cacheSource = useCallback(
+    (path: string, value: AnalysisSource) => {
+      const key = `${analysisId}:${path}`;
+      const cache = sourceCacheRef.current;
+      if (cache.has(key)) cache.delete(key);
+      cache.set(key, value);
+      if (cache.size > MAX_CACHED_SOURCES) {
+        const oldest = cache.keys().next().value;
+        if (oldest !== undefined) cache.delete(oldest);
+      }
+    },
+    [analysisId],
+  );
+
+  useEffect(() => {
     const requestId = ++sourceRequestId.current;
     if (!selectedRelativePath) {
       setSource(null);
+      setSourceError(null);
+      setSourceLoading(false);
+      setSourceLoadingMore(false);
+      return;
+    }
+
+    const cacheKey = `${analysisId}:${selectedRelativePath}`;
+    const cached = sourceCacheRef.current.get(cacheKey);
+    const activeCitation = citationTargetRef.current;
+    const citationAlreadyLoaded =
+      !activeCitation ||
+      activeCitation.path !== selectedRelativePath ||
+      (cached ? cached.lines.length >= activeCitation.line || !cached.hasMore : false);
+
+    if (cached && citationAlreadyLoaded) {
+      // Touch LRU recency and display cached lines immediately with zero IPC round-trip.
+      cacheSource(selectedRelativePath, cached);
+      setSource(cached);
       setSourceError(null);
       setSourceLoading(false);
       setSourceLoadingMore(false);
@@ -204,14 +245,16 @@ export default function ArchitectureMap({
     setSourceError(null);
     setSourceLoading(true);
     setSourceLoadingMore(false);
-    const activeCitation = citationTargetRef.current;
     const initialLimit =
       activeCitation && activeCitation.path === selectedRelativePath
         ? Math.max(SOURCE_PAGE_SIZE, activeCitation.line + 40)
         : SOURCE_PAGE_SIZE;
     void getAnalysisSource(projectId, analysisId, selectedRelativePath, 1, initialLimit)
       .then((nextSource) => {
-        if (current && requestId === sourceRequestId.current) setSource(nextSource);
+        if (current && requestId === sourceRequestId.current) {
+          cacheSource(selectedRelativePath, nextSource);
+          setSource(nextSource);
+        }
       })
       .catch((error: unknown) => {
         if (!current || requestId !== sourceRequestId.current) return;
@@ -236,7 +279,7 @@ export default function ArchitectureMap({
     return () => {
       current = false;
     };
-  }, [analysisId, projectId, selectedRelativePath]);
+  }, [analysisId, cacheSource, projectId, selectedRelativePath]);
 
   // If a citation targets a line beyond the already-loaded window of the current file,
   // append only the missing lines instead of reloading from line 1.
@@ -263,17 +306,27 @@ export default function ArchitectureMap({
         setSource((current) => {
           if (!current || current.relativePath !== nextPage.relativePath) return current;
           if (current.lines.length >= nextStartLine) return current;
-          return {
+          const merged = {
             ...nextPage,
             startLine: current.startLine,
             lines: [...current.lines, ...nextPage.lines],
           };
+          cacheSource(nextPage.relativePath, merged);
+          return merged;
         });
       })
       .finally(() => {
         if (requestId === sourceRequestId.current) setSourceLoadingMore(false);
       });
-  }, [analysisId, citationTarget, projectId, selectedRelativePath, source, sourceLoadingMore]);
+  }, [
+    analysisId,
+    cacheSource,
+    citationTarget,
+    projectId,
+    selectedRelativePath,
+    source,
+    sourceLoadingMore,
+  ]);
 
   const loadMoreSourceLines = useCallback(() => {
     if (!selected || !source || !source.hasMore || sourceLoadingMore) return;
@@ -292,11 +345,13 @@ export default function ArchitectureMap({
         setSource((current) => {
           if (!current || current.relativePath !== nextPage.relativePath) return current;
           if (current.lines.length >= nextStartLine) return current;
-          return {
+          const merged = {
             ...nextPage,
             startLine: current.startLine,
             lines: [...current.lines, ...nextPage.lines],
           };
+          cacheSource(nextPage.relativePath, merged);
+          return merged;
         });
       })
       .catch(() => {
@@ -307,7 +362,7 @@ export default function ArchitectureMap({
       .finally(() => {
         if (requestId === sourceRequestId.current) setSourceLoadingMore(false);
       });
-  }, [analysisId, projectId, selected, source, sourceLoadingMore]);
+  }, [analysisId, cacheSource, projectId, selected, source, sourceLoadingMore]);
 
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
@@ -847,6 +902,39 @@ export default function ArchitectureMap({
       });
   };
 
+  const addOpenTab = (fileNode: AnalysisGraphNode) => {
+    setOpenTabs((current) => {
+      if (current.some((tab) => tab.relativePath === fileNode.relativePath)) {
+        return current.map((tab) => (tab.relativePath === fileNode.relativePath ? fileNode : tab));
+      }
+      const next = [...current, fileNode];
+      if (next.length > MAX_OPEN_TABS) {
+        return next.slice(next.length - MAX_OPEN_TABS);
+      }
+      return next;
+    });
+  };
+
+  const closeInspectorTab = (relativePath: string) => {
+    const closingIndex = openTabs.findIndex((tab) => tab.relativePath === relativePath);
+    if (closingIndex === -1) return;
+    const remaining = openTabs.filter((tab) => tab.relativePath !== relativePath);
+    setOpenTabs(remaining);
+    if (selected?.relativePath === relativePath) {
+      const replacement = remaining[closingIndex] ?? remaining[closingIndex - 1] ?? null;
+      if (replacement) {
+        chooseFile(replacement.relativePath, replacement.language);
+      } else {
+        showOverview();
+      }
+    }
+  };
+
+  const closeAllInspectorTabs = () => {
+    setOpenTabs([]);
+    if (selected) showOverview();
+  };
+
   const chooseFile = (path: string, language?: LanguageFilter) => {
     setCitationTarget(null);
     relationStartViewport.current = null;
@@ -867,15 +955,15 @@ export default function ArchitectureMap({
     setFocusedPath(path);
     setSelectedFolder(null);
     const knownFile = filesByPath.get(path);
-    setSelected(
-      knownFile ?? {
-        relativePath: path,
-        language: language ?? 'typescript',
-        sizeBytes: 0,
-        inDegree: 0,
-        outDegree: 0,
-      },
-    );
+    const nextFile = knownFile ?? {
+      relativePath: path,
+      language: language ?? 'typescript',
+      sizeBytes: 0,
+      inDegree: 0,
+      outDegree: 0,
+    };
+    setSelected(nextFile);
+    addOpenTab(nextFile);
 
     // Keep the overview snapshot cached; focused depth only reloads a bounded neighborhood.
     loadFocusedGraph(path);
@@ -935,6 +1023,7 @@ export default function ArchitectureMap({
     setSelectedFolder(null);
     setHighlightedRelation(null);
     setSelected(file);
+    addOpenTab(file);
     setOverviewHighlightPath(file.relativePath);
   };
 
@@ -1567,6 +1656,7 @@ export default function ArchitectureMap({
           {!inspectorCollapsed && (
             <CodeInspector
               selected={selected}
+              openTabs={openTabs}
               citationLine={
                 citationTarget && citationTarget.path === selected?.relativePath
                   ? citationTarget.line
@@ -1578,6 +1668,12 @@ export default function ArchitectureMap({
               sourceError={sourceError}
               outgoingEdges={outgoingEdges}
               aiReading={aiReadingSelected}
+              aiReadingPaths={aiTargetSet}
+              onSelectTab={(tab) => {
+                chooseFile(tab.relativePath, tab.language);
+              }}
+              onCloseTab={closeInspectorTab}
+              onCloseAllTabs={closeAllInspectorTabs}
               onShowMore={loadMoreSourceLines}
               onCollapse={() => setInspectorCollapsed(true)}
             />
@@ -1970,6 +2066,7 @@ export default function ArchitectureMap({
                         <div className="mt-3 flex h-[min(58dvh,620px)] min-h-[280px] overflow-hidden rounded border border-border bg-background">
                           <CodeInspector
                             selected={selected}
+                            openTabs={openTabs}
                             citationLine={
                               citationTarget?.path === selected.relativePath
                                 ? citationTarget.line
@@ -1981,6 +2078,12 @@ export default function ArchitectureMap({
                             sourceError={sourceError}
                             outgoingEdges={outgoingEdges}
                             aiReading={aiReadingSelected}
+                            aiReadingPaths={aiTargetSet}
+                            onSelectTab={(tab) => {
+                              chooseFile(tab.relativePath, tab.language);
+                            }}
+                            onCloseTab={closeInspectorTab}
+                            onCloseAllTabs={closeAllInspectorTabs}
                             onShowMore={loadMoreSourceLines}
                           />
                         </div>
