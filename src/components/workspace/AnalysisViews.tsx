@@ -18,6 +18,7 @@ export function ProjectsView({
   hasRunningAnalysis,
   hasRuntimeError,
   onAddProject,
+  onOpenGitHubImport,
   onOpenProject,
   onViewOverview,
   onRescanProject,
@@ -33,6 +34,7 @@ export function ProjectsView({
   hasRunningAnalysis: boolean;
   hasRuntimeError: boolean;
   onAddProject: () => void;
+  onOpenGitHubImport: () => void;
   onOpenProject: (id: string) => void;
   onViewOverview: (id: string) => void;
   onRescanProject: (id: string) => void;
@@ -66,18 +68,28 @@ export function ProjectsView({
 
   return (
     <section aria-labelledby="projects-heading" hidden={hidden}>
-      <div className="flex flex-wrap items-center justify-between gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 id="projects-heading" className="text-lg font-semibold tracking-tight">
           Projects
         </h1>
-        <button
-          className="rounded-md bg-foreground px-3.5 py-2 text-xs font-medium text-background transition-opacity hover:opacity-90 disabled:opacity-45"
-          type="button"
-          onClick={onAddProject}
-          disabled={busy || hasRunningAnalysis || hasRuntimeError}
-        >
-          Add project
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            className="rounded-md border border-border-strong bg-card px-3 py-2 text-xs font-medium text-foreground transition-colors hover:bg-card-subtle disabled:opacity-45"
+            type="button"
+            onClick={onOpenGitHubImport}
+            disabled={busy || hasRunningAnalysis || hasRuntimeError}
+          >
+            Import from GitHub
+          </button>
+          <button
+            className="rounded-md bg-foreground px-3.5 py-2 text-xs font-medium text-background transition-opacity hover:opacity-90 disabled:opacity-45"
+            type="button"
+            onClick={onAddProject}
+            disabled={busy || hasRunningAnalysis || hasRuntimeError}
+          >
+            Add folder
+          </button>
+        </div>
       </div>
 
       <div className="mt-5 rounded-lg border border-border bg-card">

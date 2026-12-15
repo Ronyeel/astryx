@@ -11,6 +11,7 @@ mod commands;
 mod database;
 mod errors;
 mod gemini;
+mod github;
 mod highlighter;
 mod logging;
 mod oauth_callback;
@@ -120,6 +121,8 @@ pub fn run() {
             analysis_commands::list_analysis_files,
             analysis_commands::get_analysis_source,
             gemini::explain_codebase,
+            github::github_list_repos,
+            github::import_github_repo,
             oauth_callback::start_oauth_callback_server
         ])
         .run(tauri::generate_context!())

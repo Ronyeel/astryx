@@ -23,6 +23,11 @@ const AIWorkspace = lazy(() =>
   import('@/components/AIWorkspace').then((module) => ({ default: module.AIWorkspace })),
 );
 const ArchitectureMap = lazy(() => import('@/components/architecture-map/ArchitectureMap'));
+const GitHubImportModal = lazy(() =>
+  import('@/components/workspace/GitHubImportModal').then((module) => ({
+    default: module.GitHubImportModal,
+  })),
+);
 
 type WorkspacePage = 'projects' | 'map' | 'ai';
 
@@ -47,6 +52,7 @@ export default function App() {
   const [historyLoading, setHistoryLoading] = useState(false);
   const [activePage, setActivePage] = useState<WorkspacePage>('projects');
   const [overviewProjectId, setOverviewProjectId] = useState<string | null>(null);
+  const [githubImportOpen, setGithubImportOpen] = useState(false);
   const [mapFocus, setMapFocus] = useState<MapFocusContext | null>(null);
   const projectRequestIdRef = useRef(0);
 
@@ -100,6 +106,18 @@ export default function App() {
     if (addedProjectId) {
       void handleAnalyzeProject(addedProjectId);
     }
+  }
+
+  async function handleGitHubImported(project: Project) {
+    setGithubImportOpen(false);
+    setProjectError(null);
+    setProjects(await listProjects());
+    setActiveProject(project);
+    setActivePage('map');
+    setMapFocus(null);
+    setAnalysisSummary(null);
+    setAnalysisHistory([]);
+    void handleAnalyzeProject(project.id);
   }
 
   async function handleOpenProject(
@@ -243,6 +261,25 @@ export default function App() {
   const isAiPage = activePage === 'ai';
   const isFullHeightPage = isMapPage || isAiPage;
   const isScanningActiveProject = Boolean(activeProject && analysisProjectId === activeProject.id);
+
+  useEffect(() => {
+    const pageLabel = workspacePages.find((page) => page.id === activePage)?.label ?? 'Projects';
+    const focusName = mapFocus?.selectedPath
+      ? (mapFocus.selectedPath.split('/').at(-1) ?? mapFocus.selectedPath)
+      : mapFocus?.selectedFolder
+        ? `${mapFocus.selectedFolder.split('/').at(-1) ?? mapFocus.selectedFolder}/`
+        : null;
+    const nextTitle = activeProject
+      ? `${activeProject.displayName} - ASTRYX - ${focusName ?? pageLabel}`
+      : 'ASTRYX';
+
+    document.title = nextTitle;
+    if (isDesktopRuntime()) {
+      void getCurrentWindow()
+        .setTitle(nextTitle)
+        .catch(() => undefined);
+    }
+  }, [activePage, activeProject, mapFocus]);
 
   useEffect(() => {
     const pageLabel = workspacePages.find((page) => page.id === activePage)?.label ?? 'Projects';
@@ -457,6 +494,7 @@ export default function App() {
           hasRunningAnalysis={Boolean(analysisProjectId)}
           hasRuntimeError={Boolean(runtimeError)}
           onAddProject={() => void handleAddProject()}
+          onOpenGitHubImport={() => setGithubImportOpen(true)}
           onOpenProject={(id) => void handleOpenProject(id)}
           onViewOverview={handleViewOverview}
           onRescanProject={(id) => void handleRescanProject(id)}
@@ -558,6 +596,17 @@ export default function App() {
         )}
       </section>
 
+      {githubImportOpen && (
+        <Suspense fallback={null}>
+          <GitHubImportModal
+            open={githubImportOpen}
+            busy={busy || Boolean(analysisProjectId)}
+            onClose={() => setGithubImportOpen(false)}
+            onImported={(project) => void handleGitHubImported(project)}
+          />
+        </Suspense>
+      )}
+
       <OverviewModal
         open={Boolean(overviewProjectId)}
         project={
@@ -585,6 +634,17 @@ export default function App() {
         onRunScan={() => void handleAnalyzeProject(overviewProjectId ?? undefined)}
         onOpenAnalysis={(id) => void handleOpenAnalysis(id)}
       />
+
+      {githubImportOpen && (
+        <Suspense fallback={null}>
+          <GitHubImportModal
+            open={githubImportOpen}
+            busy={busy || Boolean(analysisProjectId)}
+            onClose={() => setGithubImportOpen(false)}
+            onImported={(project) => void handleGitHubImported(project)}
+          />
+        </Suspense>
+      )}
 
       <OverviewModal
         open={Boolean(overviewProjectId)}

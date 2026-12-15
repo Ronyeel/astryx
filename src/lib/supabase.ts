@@ -37,15 +37,65 @@ const handledTokens = new Set<string>();
 const subscribers = new Set<AuthCallbacks>();
 let listenerInitPromise: Promise<void> | null = null;
 let pendingError: string | null = null;
+// Kept strictly in process memory (never written to localStorage or sent to Gemini).
+let githubProviderToken: string | null = null;
+
+export function getGitHubAccessToken(): string | null {
+  return githubProviderToken;
+}
+
+export function clearGitHubAccessToken(): void {
+  githubProviderToken = null;
+}
+
+function captureProviderToken(session: Session | null) {
+  if (!session) {
+    githubProviderToken = null;
+    return;
+  }
+  const provider = session.user?.app_metadata?.provider;
+  const providers = Array.isArray(session.user?.app_metadata?.providers)
+    ? (session.user.app_metadata.providers as string[])
+    : [];
+  if (session.provider_token && (provider === 'github' || providers.includes('github'))) {
+    githubProviderToken = session.provider_token;
+  }
+}
 
 function notifySession(session: Session) {
   pendingError = null;
+  captureProviderToken(session);
   for (const subscriber of subscribers) subscriber.onSession(session);
 }
 
 function notifyError(message: string) {
   pendingError = message;
   for (const subscriber of subscribers) subscriber.onError(message);
+}
+
+export async function signInWithGitHub(includePrivate = false): Promise<void> {
+  if (!supabase) throw new Error('The ASTRYX authentication service is not configured.');
+
+  pendingError = null;
+  let redirectTo = 'astryx://auth/callback';
+  try {
+    redirectTo = await invoke<string>('start_oauth_callback_server');
+  } catch {
+    // Fall back to deep-link callback if loopback listener cannot bind.
+  }
+
+  const { data, error } = await supabase.auth.signInWithOAuth({
+    provider: 'github',
+    options: {
+      redirectTo,
+      skipBrowserRedirect: true,
+      scopes: includePrivate ? 'repo' : 'public_repo',
+    },
+  });
+  if (error) throw error;
+  if (!data.url) throw new Error('GitHub sign-in could not be started.');
+
+  await openUrl(data.url);
 }
 
 export async function signInWithGoogle(): Promise<void> {
