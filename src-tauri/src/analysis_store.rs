@@ -707,7 +707,7 @@ pub async fn list_files(
     limit: usize,
 ) -> Result<Vec<AnalysisFileItem>, CommandError> {
     let offset = i64::try_from(offset).unwrap_or(i64::MAX);
-    let limit = i64::try_from(limit.clamp(1, 200)).unwrap_or(200);
+    let limit = i64::try_from(limit.clamp(1, 10_000)).unwrap_or(10_000);
     sqlx::query_as::<_, AnalysisFileItem>(
         "SELECT file.relative_path, file.language, file.size_bytes, file.parse_eligible
          FROM analysis_files AS file

@@ -49,13 +49,13 @@ const AIWorkspace = lazy(() =>
   import('@/components/AIWorkspace').then((module) => ({ default: module.AIWorkspace })),
 );
 
-const OVERVIEW_NODE_LIMIT = 1500;
-const SMALL_OVERVIEW_NODE_LIMIT = 800;
-const OVERVIEW_EDGE_LIMIT = 1600;
-const SMALL_OVERVIEW_EDGE_LIMIT = 800;
-const FOCUSED_NODE_LIMIT = 600;
-const FOCUSED_EDGE_LIMIT = 800;
-const EXPLORER_PAGE_SIZE = 200;
+const OVERVIEW_NODE_LIMIT = 10_000;
+const SMALL_OVERVIEW_NODE_LIMIT = 4_000;
+const OVERVIEW_EDGE_LIMIT = 4_000;
+const SMALL_OVERVIEW_EDGE_LIMIT = 2_000;
+const FOCUSED_NODE_LIMIT = 2_000;
+const FOCUSED_EDGE_LIMIT = 2_000;
+const EXPLORER_PAGE_SIZE = 10_000;
 const SOURCE_PAGE_SIZE = 180;
 
 export default function ArchitectureMap({
@@ -69,8 +69,6 @@ export default function ArchitectureMap({
 }) {
   const [graph, setGraph] = useState<AnalysisGraph | null>(null);
   const [explorerFiles, setExplorerFiles] = useState<ScannedFile[]>([]);
-  const [explorerHasMore, setExplorerHasMore] = useState(false);
-  const [explorerLoadingMore, setExplorerLoadingMore] = useState(false);
   const [focusedGraph, setFocusedGraph] = useState<AnalysisGraph | null>(null);
   const [folderGraph, setFolderGraph] = useState<AnalysisGraph | null>(null);
   const [folderLoading, setFolderLoading] = useState(false);
@@ -127,7 +125,6 @@ export default function ArchitectureMap({
     focusedGraphRequestId.current += 1;
     setLoading(true);
     setFolderLoading(false);
-    setExplorerLoadingMore(false);
     setError(null);
     setFocusedGraph(null);
     setFolderGraph(null);
@@ -148,7 +145,6 @@ export default function ArchitectureMap({
       if (requestId !== graphRequestId.current) return;
       setGraph(next);
       setExplorerFiles(firstFilePage ?? []);
-      setExplorerHasMore(firstFilePage?.length === EXPLORER_PAGE_SIZE);
       if (!firstFilePage) setError('The repository file list could not be loaded.');
       setFocusedGraph(null);
       setFolderGraph(null);
@@ -159,7 +155,6 @@ export default function ArchitectureMap({
       if (requestId === graphRequestId.current) {
         setError('The dependency map could not be loaded.');
         setExplorerFiles([]);
-        setExplorerHasMore(false);
       }
     } finally {
       if (requestId === graphRequestId.current) setLoading(false);
@@ -764,27 +759,6 @@ export default function ArchitectureMap({
     () => graphEdgesByPath.get(selected?.relativePath ?? '')?.outgoing ?? [],
     [graphEdgesByPath, selected],
   );
-
-  async function loadMoreExplorerFiles() {
-    if (explorerLoadingMore || !explorerHasMore) return;
-    const requestId = graphRequestId.current;
-    const offset = explorerFiles.length;
-    setExplorerLoadingMore(true);
-    try {
-      const nextPage = await listAnalysisFiles(projectId, analysisId, offset, EXPLORER_PAGE_SIZE);
-      if (requestId !== graphRequestId.current) return;
-      setExplorerFiles((current) =>
-        current.length === offset ? [...current, ...nextPage] : current,
-      );
-      setExplorerHasMore(nextPage.length === EXPLORER_PAGE_SIZE);
-    } catch {
-      if (requestId === graphRequestId.current) {
-        setError('More repository files could not be loaded.');
-      }
-    } finally {
-      if (requestId === graphRequestId.current) setExplorerLoadingMore(false);
-    }
-  }
 
   async function runSearch(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -1485,16 +1459,6 @@ export default function ArchitectureMap({
                         </details>
                       ))}
                     </div>
-                    {explorerHasMore && (
-                      <button
-                        className="mx-2 my-2 w-[calc(100%-1rem)] rounded border border-border px-3 py-1.5 text-[11px] text-muted-foreground hover:bg-background hover:text-foreground disabled:opacity-50"
-                        type="button"
-                        onClick={() => void loadMoreExplorerFiles()}
-                        disabled={explorerLoadingMore}
-                      >
-                        {explorerLoadingMore ? 'Loading files…' : 'Load more files'}
-                      </button>
-                    )}
                   </>
                 ) : (
                   <p className="px-3 py-3 text-xs text-muted-foreground">
