@@ -1,3 +1,10 @@
+/**
+ * Deterministic graph layout and containment edge builders for the architecture map.
+ *
+ * Groups source files into non-overlapping module clusters sized by connectivity
+ * in overview mode, and switches to radial focus orbits for single-file or
+ * single-folder inspection.
+ */
 import type { AnalysisGraphEdge, AnalysisGraphNode, ScannedFile } from '@/lib/analysis';
 import type { ClusterHalo, ExplorerGroup, MapEdge, MapNode } from './types';
 import { mapPalette } from './palette';

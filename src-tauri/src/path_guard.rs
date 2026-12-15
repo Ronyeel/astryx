@@ -1,3 +1,8 @@
+//! Safe relative-path validation and symlink-aware file reading.
+//!
+//! Ensures every source read requested by the UI or AI read-only tools stays
+//! strictly within a registered project's canonical root directory.
+
 use std::{
     fs::File,
     io::Read,

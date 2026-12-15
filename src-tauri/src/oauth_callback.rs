@@ -1,3 +1,10 @@
+//! Ephemeral localhost HTTP server for Google OAuth PKCE callbacks.
+//!
+//! Binding `127.0.0.1:0` avoids leaving the browser stuck on Google's consent
+//! screen (as happens with raw custom-scheme redirects). After receiving the
+//! callback, the server emits `oauth://callback` to the webview, serves a
+//! confirmation page that returns focus via `astryx://focus`, and shuts down.
+
 use std::{
     io::{Read, Write},
     net::{TcpListener, TcpStream},

@@ -1,3 +1,7 @@
+/**
+ * Typed Tauri IPC adapters for local repository scanning, graph queries,
+ * file search, analysis history, and windowed Rust-highlighted source reads.
+ */
 import { invoke } from '@tauri-apps/api/core';
 
 export interface AnalysisProgressEvent {

@@ -1,3 +1,7 @@
+/**
+ * Typed frontend adapter for the read-only Gemini explanation pipeline,
+ * including an in-memory LRU cache and map-location context formatting.
+ */
 import { invoke } from '@tauri-apps/api/core';
 import { supabase, supabasePublishableKey, supabaseUrl } from '@/lib/supabase';
 

@@ -1,3 +1,9 @@
+//! Lightweight lexical syntax highlighter for JavaScript and TypeScript.
+//!
+//! Runs in Rust over only the requested line window while tracking multiline
+//! comment/template state from line 1, keeping syntax highlighting off the
+//! webview main thread on low-spec hardware.
+
 use serde::Serialize;
 
 #[repr(u8)]

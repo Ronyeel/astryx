@@ -21,7 +21,7 @@ import brandLogo from '@/assets/brand/astryx-logo.webp';
 const AIWorkspace = lazy(() =>
   import('@/components/AIWorkspace').then((module) => ({ default: module.AIWorkspace })),
 );
-const ArchitectureMap = lazy(() => import('@/components/ArchitectureMap'));
+const ArchitectureMap = lazy(() => import('@/components/architecture-map/ArchitectureMap'));
 
 type WorkspacePage = 'projects' | 'map' | 'ai';
 

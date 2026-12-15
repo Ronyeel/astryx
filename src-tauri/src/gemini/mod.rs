@@ -1,3 +1,10 @@
+//! Read-only Gemini explanation orchestration for ASTRYX.
+//!
+//! Builds a bounded, location-aware snapshot from the local SQLite analysis
+//! database (graph neighborhood, symbols, cycles, and source excerpts), calls
+//! the authenticated Supabase Edge Function proxy, handles bounded read-only
+//! tool calls, and validates every returned citation against real scanned data.
+
 mod client;
 mod context;
 mod tools;

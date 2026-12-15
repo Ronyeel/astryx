@@ -1,3 +1,9 @@
+//! Compact prompt/context builder and response parser for Gemini requests.
+//!
+//! Serializes graph nodes, edges, symbols, cycles, and source excerpts into a
+//! token-efficient format and tracks the exact set of valid paths and line
+//! numbers used to verify citations before returning them to the UI.
+
 use serde_json::{json, Value};
 
 const MAX_SOURCE_CONTEXT_LINES: usize = 160;

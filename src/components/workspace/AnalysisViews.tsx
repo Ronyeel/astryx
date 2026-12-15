@@ -1,3 +1,7 @@
+/**
+ * Workspace project list (with per-project kebab actions) and the on-demand
+ * Project Info / Overview modal dialog.
+ */
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { AnalysisHistoryItem, AnalysisSummary } from '@/lib/analysis';
 import type { Project } from '@/lib/projects';

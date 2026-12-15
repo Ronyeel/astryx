@@ -1,3 +1,8 @@
+//! HTTP client for forwarding Gemini requests to the Supabase Edge Function.
+//!
+//! Restricts target URLs to HTTPS Supabase endpoints (or localhost in dev) and
+//! classifies transient HTTP/network errors as retryable for model fallback.
+
 use serde_json::{json, Value};
 
 pub(super) struct GeminiRunResponse {

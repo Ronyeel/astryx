@@ -1,63 +1,52 @@
 # ASTRYX
 
-**ASTRYX is a local-first code intelligence desktop application for understanding JavaScript and TypeScript codebases.**
+**ASTRYX is a local-first, lightweight code intelligence desktop app for exploring JavaScript and TypeScript codebases.**
 
-Register a repository, run a structural analysis, and explore its files, symbols, dependencies, and circular imports through an interactive architecture map. ASTRYX keeps source analysis and project history on the user's machine.
+Point ASTRYX at a local repository to automatically index its files, symbols, dependencies, and circular imports into a local SQLite database and explore the codebase on a custom Canvas constellation map — designed to run smoothly on modest hardware.
 
-## Overview
+## Features
 
-ASTRYX combines a React interface with a Tauri and Rust backend:
-
-- **Interactive architecture map** for browsing folders, files, symbols, and dependency relationships.
-- **Local structural analysis** powered by Tree-sitter.
-- **Symbol extraction** for functions, classes, and methods.
-- **Import resolution** for relative local imports, external packages, and unresolved paths.
-- **Cycle detection** for strongly connected dependency groups.
-- **Search and source inspection** for files from the most recent analysis.
-- **Persistent analysis history** backed by a local SQLite database.
-- **Optional Gemini AI explanations** through a secured service; users sign in with Google and do not enter an API key.
-- **Cancellation and bounded processing** for large or slow repositories.
-- **Progress reporting** during discovery and parsing.
+- **Canvas constellation map**: Custom zero-DOM HTML5 2D Canvas graph renderer with module clustering, hover blast-radius highlighting, frustum culling, inertial panning, damped wheel zoom, and 0% idle CPU usage.
+- **Auto-scan on import**: Adding or opening a repository automatically discovers and parses supported source files with live progress and cancellation support.
+- **Local Rust + Tree-sitter engine**: Parallel structural analysis for `.js`, `.jsx`, `.ts`, and `.tsx` files, extracting symbols (functions, classes, methods), local/external imports, and circular dependency cycles.
+- **Windowed Rust syntax highlighting**: Source previews are tokenized in Rust over only the visible line window to keep the UI responsive.
+- **Persistent SQLite history**: Project registrations and analysis snapshots stay on your machine in SQLite (WAL mode).
+- **Location-aware AI assistant (optional)**: Multi-turn Gemini chat that automatically detects which file, folder, or dependency link you are inspecting on the map, backed by a free-tier model fallback pool and verified source citations.
 
 ## How It Works
 
-1. Select a local project directory.
-2. ASTRYX canonicalizes the path and stores the project registration.
-3. The Rust analysis core inventories supported source files while respecting repository ignore rules.
-4. Tree-sitter parses JavaScript and TypeScript syntax and extracts symbols and import references.
-5. Relative imports are resolved to local files where possible.
-6. The analysis is stored locally and rendered as an interactive architecture graph.
+1. Add a local repository folder from the **Projects** tab.
+2. ASTRYX canonicalizes the path, respects ignore rules, and runs a bounded parallel Tree-sitter scan in Rust.
+3. Extracted files, symbols, dependency edges, and cycle groups are stored atomically in local SQLite.
+4. Explore the codebase in the **Map** tab (Explorer, Code Inspector, Canvas Constellation, and Details), inspect metrics/history from each project's `⋮` **View overview** menu, or ask architecture questions in the **AI** tab.
 
-The application supports `.js`, `.jsx`, `.ts`, and `.tsx` source files. Analysis is structural: it does not replace a compiler or language server. Local analysis does not send source content to external services; optional AI requests are described below.
+Local analysis runs 100% offline on your device. Nothing leaves your machine unless you explicitly sign in and send a message in the optional **AI** tab.
 
-## AI Explanations
+## Optional AI Assistant
 
-ASTRYX includes an optional Gemini assistant in its dedicated **AI assistant** workspace tab. Users sign in with Google and can:
+ASTRYX includes an optional read-only Gemini assistant backed by a Supabase Edge Function so end users sign in with Google and never need to manage a Gemini API key locally.
 
-- Ask questions about the analyzed project architecture.
-- Get an explanation of the selected file.
-- Request evidence-based suggestions for structural improvements.
+- **Location-aware**: Automatically tracks your active file, isolated folder, or highlighted dependency edge from the **Map** tab.
+- **Bounded read-only context**: Sends at most 90 graph nodes, 140 edges, 50 key symbols, 8 cycle samples, and bounded source excerpts (up to 160 lines for the selected file), plus up to 4 read-only tool calls scoped strictly to scanned files.
+- **Model fallback**: The Edge Function cycles across a pool of free-tier Gemini Flash / Flash-Lite models with automatic cooldowns on transient 429/5xx errors.
+- **Verified citations**: Every citation returned by the model is checked in Rust against real scanned file paths and line numbers before being shown.
 
-No Gemini API key is required from end users. The Gemini key is stored as a Supabase Edge Function secret and never shipped in the desktop app. Google sign-in is required to protect the shared service. The hosted service limits users to 4 AI runs per minute and 20 per day, with global limits of 30 per minute and 200 per day.
+> Review Google's and Supabase's data handling policies before using the optional AI feature on sensitive repositories.
 
-### What gets sent
+### Maintainer Setup (Supabase + Google OAuth)
 
-AI is opt-in. Nothing leaves the device for AI until you request an explanation. The app sends the request to the ASTRYX Supabase Edge Function, which forwards it to Google's Gemini API over HTTPS with:
+1. Copy `.env.example` to `.env` and fill in your Supabase project's public URL and publishable key:
 
-- A bounded excerpt of the analyzed dependency graph (up to 120 file nodes and 160 relationships).
-- The selected file's source excerpt when you ask about a file or have a file selected for a request (up to 96 KiB and 180 lines).
-- Your question and instructions for producing an evidence-based response.
-- When useful, the AI may request read-only tools to search scanned file paths, read up to six scanned-file excerpts (8 KiB and 120 lines each), or inspect a bounded part of the dependency graph. These tools cannot access files outside the current scan, execute commands, or modify files.
+   ```sh
+   cp .env.example .env
+   ```
 
-The entire repository is not uploaded. Tool results are also sent to Gemini as part of the conversation. Sensitive files are excluded from scans, and AI tools can read only files recorded in the current analysis. Review Google's and Supabase's data handling terms before using AI with sensitive source code; free-tier requests may be used by Google to improve its products.
-
-### Service setup (maintainers)
-
-1. Copy `.env.example` to `.env`. The Supabase URL and publishable key are public client configuration; they are not service secrets.
-2. In Supabase Auth, enable Google as a provider and configure its Google OAuth credentials.
-3. Add `astryx://auth/callback` to the Supabase project's allowed redirect URLs.
-4. Add `GEMINI_API_KEY` in the Supabase project's **Edge Function Secrets**. Never put this key in the app, `.env`, or source control.
-5. Link the Supabase CLI to the project, apply the migrations, and deploy the function:
+2. In **Supabase Dashboard → Authentication → Providers**, enable **Google** and add your Google OAuth Client ID and Secret.
+3. In **Supabase Dashboard → Authentication → URL Configuration → Redirect URLs**, add both:
+   - `http://127.0.0.1:*/auth/callback` (ephemeral loopback server for clean browser return)
+   - `astryx://auth/callback` (desktop deep-link fallback)
+4. In **Supabase Dashboard → Edge Functions → Secrets**, set `GEMINI_API_KEY`. Never commit this key or place it in `.env`.
+5. Link and deploy the Edge Function:
 
    ```sh
    supabase link --project-ref <project-ref>
@@ -65,55 +54,31 @@ The entire repository is not uploaded. Tool results are also sent to Gemini as p
    supabase functions deploy gemini-explain
    ```
 
-The database migrations enforce per-user and global per-minute and daily limits, and cap each agent run at four tool continuations. The function requires a verified Supabase user session and keeps the Gemini credential server-side.
+## Privacy & Local Storage
 
-## Privacy and Local Storage
+- Core scanning, dependency resolution, cycle detection, and syntax highlighting run locally in Rust.
+- Project registrations and scan snapshots are stored in SQLite inside Tauri's app local data directory.
+- Rolling JSON logs are written to Tauri's app log directory.
+- Removing a project deletes only its ASTRYX metadata and saved scans; your source directory is never modified or deleted.
 
-ASTRYX keeps core analysis local. The optional Gemini integration sends only the bounded context described in [AI Explanations](#ai-explanations) through Supabase and to Google, and only when you explicitly request an explanation.
+## Technology Stack
 
-- Source analysis runs locally.
-- Project registrations and analysis snapshots are stored in SQLite in Tauri's application-local-data directory.
-- Rolling JSON logs are written to Tauri's application log directory.
-- Removing a project registration removes its saved project and analysis data; it does not delete the source directory.
-- Generated directories, sensitive files, symlinks, oversized files, and analysis limits are reported in the scan summary.
-
-## Current Scope
-
-ASTRYX provides bounded structural analysis rather than a complete language-server implementation.
-
-The current implementation:
-
-- Resolves relative imports and direct local paths.
-- Reports external package imports and unresolved local imports.
-- Displays bounded symbol, file, and dependency samples.
-- Supports package aliases and language-server-aware resolution only as future work.
-- Uses configurable limits for file count, source volume, AST nodes, parse time, and total analysis duration.
-- Exposes partial or limited results when scan limits are reached or a file cannot be processed.
-
-## Technology
-
-| Layer                 | Technology                                      |
-| --------------------- | ----------------------------------------------- |
-| Desktop shell         | Tauri 2                                         |
-| Frontend              | React 19, TypeScript 5.9                        |
-| Build and development | Vite 8                                          |
-| Graph interface       | React Flow                                      |
-| Styling               | Tailwind CSS 4                                  |
-| Analysis engine       | Rust, Tree-sitter                               |
-| Persistence           | SQLite, SQLx                                    |
-| AI service            | Supabase Auth and Edge Functions, Google Gemini |
-| Package manager       | pnpm                                            |
+| Layer             | Technology                                        |
+| ----------------- | ------------------------------------------------- |
+| Desktop shell     | Tauri 2                                           |
+| Frontend          | React 19, TypeScript 5.9, Tailwind CSS 4          |
+| Graph renderer    | Custom HTML5 2D Canvas engine (`GraphCanvas.tsx`) |
+| Build toolchain   | Vite 8, pnpm                                      |
+| Analysis engine   | Rust, Tree-sitter, Rayon                          |
+| Local persistence | SQLite (WAL), SQLx                                |
+| Optional AI proxy | Supabase Auth & Edge Functions, Google Gemini API |
 
 ## Prerequisites
 
-Install the following before building ASTRYX:
-
-- **Node.js 20.19 or newer**
-- **pnpm 11.29.0** or a compatible pnpm release
-- **Rust stable** and Cargo
-- The platform-specific **Tauri 2 system dependencies**
-
-Follow the official [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your operating system.
+- **Node.js 20.19+**
+- **pnpm 11+**
+- **Rust stable (MSRV 1.77.2+)** and Cargo
+- Platform-specific [Tauri 2 system prerequisites](https://v2.tauri.app/start/prerequisites/)
 
 ## Getting Started
 
@@ -125,13 +90,11 @@ cp .env.example .env
 pnpm tauri:dev
 ```
 
-To run the frontend outside the desktop shell:
+For UI-only iteration in a browser (Tauri desktop commands require `pnpm tauri:dev`):
 
 ```sh
 pnpm dev
 ```
-
-The browser version is suitable for interface development. Project and analysis commands require the Tauri desktop runtime.
 
 ## Production Build
 
@@ -139,64 +102,49 @@ The browser version is suitable for interface development. Project and analysis 
 pnpm tauri:build
 ```
 
-Tauri produces platform-specific bundles in `src-tauri/target/release/bundle/`.
+Bundles are written to `src-tauri/target/release/bundle/`.
 
 ## Development Commands
 
-### Frontend
-
-| Command             | Purpose                               |
-| ------------------- | ------------------------------------- |
-| `pnpm dev`          | Start the Vite development server     |
-| `pnpm build`        | Type-check and build the frontend     |
-| `pnpm preview`      | Preview the production frontend build |
-| `pnpm typecheck`    | Run the TypeScript project checks     |
-| `pnpm lint`         | Run ESLint                            |
-| `pnpm format`       | Format the workspace with Prettier    |
-| `pnpm format:check` | Check workspace formatting            |
-
-### Desktop
-
-| Command            | Purpose                                           |
-| ------------------ | ------------------------------------------------- |
-| `pnpm tauri:dev`   | Start the desktop application in development mode |
-| `pnpm tauri:build` | Create platform-specific desktop bundles          |
-
-### Rust Workspace
-
-```sh
-cargo check --manifest-path src-tauri/Cargo.toml --workspace
-cargo test --manifest-path src-tauri/Cargo.toml --workspace
-```
+| Command                                                                                      | Purpose                                   |
+| -------------------------------------------------------------------------------------------- | ----------------------------------------- |
+| `pnpm tauri:dev`                                                                             | Run the desktop app in development mode   |
+| `pnpm tauri:build`                                                                           | Build release desktop bundles             |
+| `pnpm typecheck`                                                                             | Run TypeScript project checks             |
+| `pnpm lint`                                                                                  | Run ESLint                                |
+| `pnpm format` / `pnpm format:check`                                                          | Format or verify formatting with Prettier |
+| `cargo clippy --manifest-path src-tauri/Cargo.toml --workspace --all-targets -- -D warnings` | Lint all Rust crates                      |
+| `cargo test --manifest-path src-tauri/Cargo.toml --workspace`                                | Run Rust unit and integration tests       |
 
 ## Repository Layout
 
 ```text
 .
-├── src/                         React and TypeScript application
-│   ├── components/              UI and architecture-map components
-│   ├── assets/brand/             App logo assets
-│   └── lib/                     Typed Tauri command adapters
+├── src/
+│   ├── App.tsx                       Main 3-tab desktop workbench shell
+│   ├── components/
+│   │   ├── AIWorkspace.tsx           Location-aware multi-turn AI chat UI
+│   │   ├── architecture-map/         Canvas constellation engine, layout, code inspector
+│   │   └── workspace/                Projects list and Project Info modal
+│   ├── lib/                          Typed Tauri, Supabase, and Gemini adapters
+│   └── styles.css                    Tailwind v4 theme tokens and syntax styles
 ├── src-tauri/
-│   ├── src/                     Tauri commands, storage, and app setup
-│   ├── crates/analysis-core/    Reusable Rust analysis engine
-│   ├── migrations/              SQLite schema migrations
-│   ├── capabilities/            Tauri window permissions
-│   └── icons/                   Generated desktop and platform app icons
+│   ├── crates/analysis-core/         Reusable Rust scanner, parser, and cycle detector
+│   ├── migrations/                   Local SQLite schema migrations
+│   ├── capabilities/                 Tauri window permissions
+│   └── src/
+│       ├── gemini/                   Modular AI context, tools, and HTTP client
+│       ├── analysis_*.rs             Scan orchestration, control, and SQLite store
+│       ├── highlighter.rs            Windowed JS/TS syntax highlighter
+│       ├── oauth_callback.rs         Ephemeral localhost OAuth callback server
+│       └── path_guard.rs             Safe canonical path validation
 ├── supabase/
-│   ├── functions/               Authenticated Gemini proxy
-│   └── migrations/              AI usage limits
-├── .env.example                 Public Supabase client configuration
-├── package.json                 Frontend dependencies and scripts
-└── pnpm-lock.yaml               pnpm dependency lockfile
+│   ├── functions/gemini-explain/     Authenticated Gemini Edge Function proxy
+│   └── migrations/                   Optional Supabase database migrations
+├── .env.example                      Public Supabase client configuration template
+└── CONTRIBUTING.md                   Contribution guidelines
 ```
 
 ## Contributing
 
-Contributions are welcome. Before submitting a change:
-
-1. Create a focused branch.
-2. Run the relevant frontend and Rust checks.
-3. Keep changes consistent with the existing architecture and formatting.
-4. Include tests for behavior changes to the analysis engine or persistence layer.
-5. Describe verification steps and known limitations in the pull request.
+See [CONTRIBUTING.md](./CONTRIBUTING.md) for development guidelines, coding standards, and pull request expectations.

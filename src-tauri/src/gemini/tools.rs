@@ -1,3 +1,9 @@
+//! Bounded read-only tool execution for the AI assistant.
+//!
+//! Exposes three strictly read-only tools (`search_files`, `read_file_excerpt`,
+//! `get_file_neighbors`) scoped exclusively to files recorded in the active
+//! saved analysis snapshot.
+
 use std::collections::HashSet;
 
 use serde_json::{json, Value};

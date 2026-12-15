@@ -1,3 +1,9 @@
+//! ASTRYX desktop backend entrypoint.
+//!
+//! Wires together Tauri plugins (single-instance, deep-link, opener, dialog),
+//! local SQLite persistence, repository analysis commands, syntax highlighting,
+//! loopback OAuth sign-in, and the read-only Gemini explanation pipeline.
+
 mod analysis_commands;
 mod analysis_control;
 mod analysis_store;

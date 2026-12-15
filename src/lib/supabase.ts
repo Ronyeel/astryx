@@ -1,3 +1,10 @@
+/**
+ * Supabase Auth client and desktop Google OAuth PKCE callback coordinator.
+ *
+ * Prefers the ephemeral Rust loopback callback server (`127.0.0.1:<port>/auth/callback`)
+ * so the browser closes/returns cleanly, while retaining `astryx://auth/callback`
+ * deep-link handling as a fallback.
+ */
 import { createClient, type Session } from '@supabase/supabase-js';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
