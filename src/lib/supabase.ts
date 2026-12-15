@@ -1,11 +1,10 @@
-import { createClient } from '@supabase/supabase-js';
+import { createClient, type Session } from '@supabase/supabase-js';
 import { getCurrent, onOpenUrl } from '@tauri-apps/plugin-deep-link';
 import { openUrl } from '@tauri-apps/plugin-opener';
+import { readErrorMessage } from '@/lib/format';
 
-export const supabaseUrl =
-  import.meta.env.VITE_SUPABASE_URL?.trim() ?? '';
-export const supabasePublishableKey =
-  import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY?.trim() ?? '';
+export const supabaseUrl = import.meta.env.VITE_SUPABASE_URL?.trim() ?? '';
+export const supabasePublishableKey = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY?.trim() ?? '';
 
 export const supabase =
   supabaseUrl && supabasePublishableKey
@@ -19,14 +18,37 @@ export const supabase =
       })
     : null;
 
+type AuthCallbacks = {
+  onSession: (session: Session) => void;
+  onError: (message: string) => void;
+};
+
+const handledCodes = new Set<string>();
+const handledTokens = new Set<string>();
+const subscribers = new Set<AuthCallbacks>();
+let listenerInitPromise: Promise<void> | null = null;
+let pendingError: string | null = null;
+
+function notifySession(session: Session) {
+  pendingError = null;
+  for (const subscriber of subscribers) subscriber.onSession(session);
+}
+
+function notifyError(message: string) {
+  pendingError = message;
+  for (const subscriber of subscribers) subscriber.onError(message);
+}
+
 export async function signInWithGoogle(): Promise<void> {
   if (!supabase) throw new Error('The ASTRYX AI service is not configured.');
 
+  pendingError = null;
   const { data, error } = await supabase.auth.signInWithOAuth({
     provider: 'google',
     options: {
       redirectTo: 'astryx://auth/callback',
       skipBrowserRedirect: true,
+      queryParams: { prompt: 'select_account' },
     },
   });
   if (error) throw error;
@@ -35,51 +57,115 @@ export async function signInWithGoogle(): Promise<void> {
   await openUrl(data.url);
 }
 
-export async function listenForGoogleAuth(onError: (message: string) => void): Promise<() => void> {
+export async function handleGoogleAuthUrl(value: string): Promise<boolean> {
   if (!supabase) throw new Error('The ASTRYX AI service is not configured.');
 
-  const handledCodes = new Set<string>();
-  const handleUrl = async (value: string) => {
-    let url: URL;
-    try {
-      url = new URL(value);
-    } catch {
-      return;
-    }
-    if (url.protocol !== 'astryx:' || url.hostname !== 'auth' || url.pathname !== '/callback') {
-      return;
-    }
-
-    const authError = url.searchParams.get('error_description');
-    if (authError) {
-      onError(authError);
-      return;
-    }
-
-    const code = url.searchParams.get('code');
-    if (!code || handledCodes.has(code)) return;
-    handledCodes.add(code);
-    const { error } = await supabase.auth.exchangeCodeForSession(code);
-    if (error) onError(error.message);
-  };
-
-  const unlisten = await onOpenUrl((urls) => {
-    for (const url of urls)
-      void handleUrl(url).catch((error: unknown) => onError(readError(error)));
-  });
+  let url: URL;
   try {
+    url = new URL(value.trim());
+  } catch {
+    return false;
+  }
+
+  const normalizedPath = url.pathname.replace(/\/+$/, '');
+  const isAuthCallback =
+    url.protocol === 'astryx:' &&
+    ((url.hostname === 'auth' && normalizedPath === '/callback') ||
+      (url.hostname === '' && normalizedPath === '/auth/callback'));
+  if (!isAuthCallback) return false;
+
+  const hashParams = new URLSearchParams(url.hash.replace(/^#/, ''));
+  const authError =
+    url.searchParams.get('error_description') ??
+    hashParams.get('error_description') ??
+    url.searchParams.get('error') ??
+    hashParams.get('error');
+  if (authError) {
+    notifyError(authError);
+    return true;
+  }
+
+  const code = url.searchParams.get('code');
+  if (code) {
+    if (handledCodes.has(code)) return true;
+    handledCodes.add(code);
+    const { data, error } = await supabase.auth.exchangeCodeForSession(code);
+    if (error) {
+      notifyError(error.message);
+      return true;
+    }
+    if (!data.session) {
+      notifyError('Google sign-in completed, but no session was returned.');
+      return true;
+    }
+    notifySession(data.session);
+    return true;
+  }
+
+  const accessToken = hashParams.get('access_token') ?? url.searchParams.get('access_token');
+  const refreshToken = hashParams.get('refresh_token') ?? url.searchParams.get('refresh_token');
+  if (accessToken && refreshToken) {
+    if (handledTokens.has(accessToken)) return true;
+    handledTokens.add(accessToken);
+    const { data, error } = await supabase.auth.setSession({
+      access_token: accessToken,
+      refresh_token: refreshToken,
+    });
+    if (error) {
+      notifyError(error.message);
+      return true;
+    }
+    if (!data.session) {
+      notifyError('Google sign-in completed, but no session was returned.');
+      return true;
+    }
+    notifySession(data.session);
+    return true;
+  }
+
+  notifyError('The Google sign-in callback did not include an authorization code.');
+  return true;
+}
+
+export function initGoogleAuthListener(): Promise<void> {
+  if (!supabase) return Promise.resolve();
+  if (listenerInitPromise) return listenerInitPromise;
+
+  listenerInitPromise = (async () => {
+    await onOpenUrl((urls) => {
+      for (const url of urls) {
+        void handleGoogleAuthUrl(url).catch((error: unknown) => notifyError(readError(error)));
+      }
+    });
     const currentUrls = await getCurrent();
     for (const url of currentUrls ?? []) {
-      await handleUrl(url);
+      await handleGoogleAuthUrl(url).catch((error: unknown) => notifyError(readError(error)));
     }
-  } catch (error) {
-    unlisten();
+  })().catch((error: unknown) => {
+    listenerInitPromise = null;
     throw error;
+  });
+
+  return listenerInitPromise;
+}
+
+export function subscribeGoogleAuth(
+  onSession: (session: Session) => void,
+  onError: (message: string) => void,
+): () => void {
+  const entry = { onSession, onError };
+  subscribers.add(entry);
+  if (pendingError) {
+    const message = pendingError;
+    pendingError = null;
+    onError(message);
   }
-  return unlisten;
+  void initGoogleAuthListener().catch((error: unknown) => onError(readError(error)));
+  return () => {
+    subscribers.delete(entry);
+  };
 }
 
 function readError(error: unknown): string {
-  if (error instanceof Error) return error.message;
-  return 'Google sign-in could not be completed.';
+  return readErrorMessage(error, 'Google sign-in could not be completed.');
 }

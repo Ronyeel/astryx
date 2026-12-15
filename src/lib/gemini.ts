@@ -22,23 +22,136 @@ export interface GeminiExplanation {
 
 export type GeminiMode = 'architecture' | 'file' | 'suggestions';
 
+export type MapFocusContext = {
+  selectedPath: string | null;
+  selectedFolder: string | null;
+  highlightedEdge: { fromPath: string; toPath: string; reExport: boolean } | null;
+  viewMode: 'overview' | 'file' | 'folder';
+};
+
+export function describeMapFocus(focus: MapFocusContext | null | undefined): {
+  label: string;
+  summary: string | null;
+} {
+  if (!focus) return { label: 'Whole repository', summary: null };
+  if (focus.highlightedEdge) {
+    const fromName =
+      focus.highlightedEdge.fromPath.split('/').at(-1) ?? focus.highlightedEdge.fromPath;
+    const toName = focus.highlightedEdge.toPath.split('/').at(-1) ?? focus.highlightedEdge.toPath;
+    const verb = focus.highlightedEdge.reExport ? 're-exporting' : 'importing';
+    return {
+      label: `${fromName} → ${toName}`,
+      summary: `inspecting the dependency edge where ${focus.highlightedEdge.fromPath} is ${verb} ${focus.highlightedEdge.toPath}`,
+    };
+  }
+  if (focus.selectedPath) {
+    return {
+      label: focus.selectedPath,
+      summary:
+        focus.viewMode === 'file'
+          ? `focused on file ${focus.selectedPath} and its direct dependency neighborhood`
+          : `inspecting file ${focus.selectedPath} in the architecture map`,
+    };
+  }
+  if (focus.selectedFolder) {
+    return {
+      label: `${focus.selectedFolder}/`,
+      summary: `inspecting module folder ${focus.selectedFolder}/ in the architecture map`,
+    };
+  }
+  return { label: 'Whole repository', summary: null };
+}
+
+const MAX_CACHED_EXPLANATIONS = 12;
+const explanationCache = new Map<string, GeminiExplanation>();
+
+export function clearExplanationCache(): void {
+  explanationCache.clear();
+}
+
+function cacheKey(request: {
+  projectId: string;
+  analysisId: string;
+  selectedPath: string | null;
+  selectedFolder?: string | null;
+  focusSummary?: string | null;
+  mode: GeminiMode;
+  question: string;
+}): string {
+  return JSON.stringify([
+    request.projectId,
+    request.analysisId,
+    request.selectedPath ?? '',
+    request.selectedFolder ?? '',
+    request.focusSummary ?? '',
+    request.mode,
+    request.question.trim(),
+  ]);
+}
+
+function storeCachedExplanation(key: string, result: GeminiExplanation) {
+  if (explanationCache.has(key)) explanationCache.delete(key);
+  explanationCache.set(key, result);
+  if (explanationCache.size > MAX_CACHED_EXPLANATIONS) {
+    const oldest = explanationCache.keys().next().value;
+    if (oldest !== undefined) explanationCache.delete(oldest);
+  }
+}
+
 export async function explainCodebase(request: {
   projectId: string;
   analysisId: string;
   selectedPath: string | null;
+  selectedFolder?: string | null;
+  focusSummary?: string | null;
   mode: GeminiMode;
   question: string;
 }): Promise<GeminiExplanation> {
+  const key = cacheKey(request);
+  const cached = explanationCache.get(key);
+  if (cached) {
+    // Refresh recency in LRU cache.
+    storeCachedExplanation(key, cached);
+    return cached;
+  }
+
   if (!supabase) throw new Error('The ASTRYX AI service is not configured.');
 
   const { data, error } = await supabase.auth.getSession();
   if (error) throw error;
   if (!data.session) throw new Error('Sign in with Google before requesting an explanation.');
 
-  return invoke<GeminiExplanation>('explain_codebase', {
-    ...request,
-    accessToken: data.session.access_token,
-    supabaseUrl,
-    supabasePublishableKey,
-  });
+  const invokeRequest = (accessToken: string) =>
+    invoke<GeminiExplanation>('explain_codebase', {
+      request: {
+        ...request,
+        accessToken,
+        supabaseUrl,
+        supabasePublishableKey,
+      },
+    });
+
+  let result: GeminiExplanation;
+  try {
+    result = await invokeRequest(data.session.access_token);
+  } catch (reason) {
+    if (!isUnauthorized(reason)) throw reason;
+
+    const { data: refreshed, error: refreshError } = await supabase.auth.refreshSession();
+    if (refreshError) throw refreshError;
+    if (!refreshed.session) {
+      throw new Error('Your Google sign-in expired and could not be refreshed. Sign in again.');
+    }
+
+    result = await invokeRequest(refreshed.session.access_token);
+  }
+
+  storeCachedExplanation(key, result);
+  return result;
+}
+
+function isUnauthorized(reason: unknown): boolean {
+  const message =
+    reason instanceof Error ? reason.message : typeof reason === 'string' ? reason : '';
+  return message.includes('HTTP 401');
 }

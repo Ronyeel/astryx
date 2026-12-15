@@ -1,41 +1,164 @@
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import type { ScannedFile } from '@/lib/analysis';
 import { searchAnalysisFiles } from '@/lib/analysis';
-import { explainCodebase, type GeminiExplanation, type GeminiMode } from '@/lib/gemini';
-import { listenForGoogleAuth, signInWithGoogle, supabase } from '@/lib/supabase';
+import { readErrorMessage } from '@/lib/format';
+import {
+  clearExplanationCache,
+  describeMapFocus,
+  explainCodebase,
+  type GeminiExplanation,
+  type GeminiMode,
+  type MapFocusContext,
+} from '@/lib/gemini';
+import {
+  handleGoogleAuthUrl,
+  signInWithGoogle,
+  subscribeGoogleAuth,
+  supabase,
+} from '@/lib/supabase';
 import brandLogo from '@/assets/brand/astryx-logo.webp';
+
+type AIWorkspaceProps = {
+  projectId: string;
+  analysisId: string;
+  projectName?: string;
+  mapSelectedPath?: string | null;
+  mapFocus?: MapFocusContext | null;
+  layout?: 'workspace' | 'compact';
+  onSelectCitation?: (path: string, line: number) => void;
+};
+
+type ChatMessage =
+  | {
+      id: string;
+      role: 'user';
+      text: string;
+      mode: GeminiMode;
+      selectedPath: string | null;
+      contextLabel?: string | null;
+    }
+  | {
+      id: string;
+      role: 'assistant';
+      answer: GeminiExplanation;
+    }
+  | {
+      id: string;
+      role: 'error';
+      text: string;
+      retryText: string;
+      retryMode: GeminiMode;
+    };
+
+const MODE_OPTIONS: { id: GeminiMode; label: string }[] = [
+  { id: 'architecture', label: 'Architecture' },
+  { id: 'file', label: 'File' },
+  { id: 'suggestions', label: 'Review' },
+];
+
+const threadStore = new Map<string, ChatMessage[]>();
+
+function threadKey(projectId: string, analysisId: string): string {
+  return `${projectId}:${analysisId}`;
+}
 
 export function AIWorkspace({
   projectId,
   analysisId,
+  projectName,
   mapSelectedPath,
-}: {
-  projectId: string;
-  analysisId: string;
-  mapSelectedPath?: string | null;
-}) {
+  mapFocus,
+  layout = 'workspace',
+  onSelectCitation,
+}: AIWorkspaceProps) {
   const [session, setSession] = useState<Session | null>(null);
   const [authBusy, setAuthBusy] = useState(false);
+  const [authPending, setAuthPending] = useState(false);
   const [authReady, setAuthReady] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [manualCallbackUrl, setManualCallbackUrl] = useState('');
+
+  const [messages, setMessages] = useState<ChatMessage[]>(
+    () => threadStore.get(threadKey(projectId, analysisId)) ?? [],
+  );
+  const [question, setQuestion] = useState('');
+  const [mode, setMode] = useState<GeminiMode>('architecture');
+  const [selectedPath, setSelectedPath] = useState<string | null>(
+    mapFocus?.selectedPath ?? mapSelectedPath ?? null,
+  );
+  const [selectedFolder, setSelectedFolder] = useState<string | null>(
+    mapFocus?.selectedFolder ?? null,
+  );
+  const [highlightedEdge, setHighlightedEdge] = useState<MapFocusContext['highlightedEdge']>(
+    mapFocus?.highlightedEdge ?? null,
+  );
+  const [filePickerOpen, setFilePickerOpen] = useState(false);
   const [fileQuery, setFileQuery] = useState('');
   const [fileResults, setFileResults] = useState<ScannedFile[]>([]);
-  const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
   const [searchingFiles, setSearchingFiles] = useState(false);
-  const [question, setQuestion] = useState('');
-  const [answer, setAnswer] = useState<GeminiExplanation | null>(null);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+
+  const authTimeoutRef = useRef<number | null>(null);
+  const questionInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const askRequestIdRef = useRef(0);
+  const mapSelectedPathRef = useRef(mapSelectedPath);
+  mapSelectedPathRef.current = mapSelectedPath;
+  const mapFocusRef = useRef(mapFocus);
+  mapFocusRef.current = mapFocus;
+
+  function clearAuthTimeout() {
+    if (authTimeoutRef.current !== null) {
+      window.clearTimeout(authTimeoutRef.current);
+      authTimeoutRef.current = null;
+    }
+  }
 
   useEffect(() => {
+    askRequestIdRef.current += 1;
+    const key = threadKey(projectId, analysisId);
+    setMessages(threadStore.get(key) ?? []);
+    const initialPath = mapFocusRef.current?.selectedPath ?? mapSelectedPathRef.current ?? null;
+    setSelectedPath(initialPath);
+    setSelectedFolder(mapFocusRef.current?.selectedFolder ?? null);
+    setHighlightedEdge(mapFocusRef.current?.highlightedEdge ?? null);
+    setFilePickerOpen(false);
+    setFileQuery('');
+    setFileResults([]);
+    setFileError(null);
+    setLoading(false);
+    if (!initialPath) {
+      setMode((current) => (current === 'file' ? 'architecture' : current));
+    }
+  }, [analysisId, projectId]);
+
+  useEffect(() => {
+    threadStore.set(threadKey(projectId, analysisId), messages);
+  }, [analysisId, messages, projectId]);
+
+  useEffect(() => {
+    if (mapFocus) {
+      setSelectedPath(mapFocus.selectedPath);
+      setSelectedFolder(mapFocus.selectedFolder);
+      setHighlightedEdge(mapFocus.highlightedEdge);
+      if (!mapFocus.selectedPath) {
+        setMode((current) => (current === 'file' ? 'architecture' : current));
+      }
+      return;
+    }
     if (mapSelectedPath !== undefined) {
       setSelectedPath(mapSelectedPath);
-      setAnswer(null);
-      setError(null);
+      if (!mapSelectedPath) {
+        setMode((current) => (current === 'file' ? 'architecture' : current));
+      }
     }
-  }, [mapSelectedPath]);
+  }, [mapFocus, mapSelectedPath]);
+
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  }, [messages.length, loading]);
 
   useEffect(() => {
     let mounted = true;
@@ -49,34 +172,47 @@ export function AIWorkspace({
       if (!mounted) return;
       setSession(nextSession);
       setAuthError(null);
+      if (nextSession) {
+        setAuthPending(false);
+        setManualCallbackUrl('');
+        clearAuthTimeout();
+      }
     });
-    let unlisten: (() => void) | null = null;
-    void (async () => {
-      try {
-        const stopListening = await listenForGoogleAuth((message) => {
-          if (mounted) setAuthError(message);
-        });
-        if (!mounted) {
-          stopListening();
-          return;
-        }
-        unlisten = stopListening;
-
-        const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+    const unsubscribeAuth = subscribeGoogleAuth(
+      (nextSession) => {
+        if (!mounted) return;
+        setSession(nextSession);
+        setAuthError(null);
+        setAuthPending(false);
+        setManualCallbackUrl('');
+        clearAuthTimeout();
+      },
+      (message) => {
+        if (!mounted) return;
+        setAuthPending(false);
+        clearAuthTimeout();
+        setAuthError(message);
+      },
+    );
+    void supabase.auth
+      .getSession()
+      .then(({ data: sessionData, error: sessionError }) => {
         if (!mounted) return;
         if (sessionError) setAuthError(sessionError.message);
         setSession(sessionData.session);
-      } catch (reason) {
+      })
+      .catch((reason: unknown) => {
         if (mounted) setAuthError(readError(reason));
-      } finally {
+      })
+      .finally(() => {
         if (mounted) setAuthReady(true);
-      }
-    })();
+      });
 
     return () => {
       mounted = false;
+      clearAuthTimeout();
       data.subscription.unsubscribe();
-      unlisten?.();
+      unsubscribeAuth();
     };
   }, []);
 
@@ -104,7 +240,7 @@ export function AIWorkspace({
         .finally(() => {
           if (active) setSearchingFiles(false);
         });
-    }, 250);
+    }, 220);
     return () => {
       active = false;
       window.clearTimeout(timeout);
@@ -112,12 +248,20 @@ export function AIWorkspace({
   }, [analysisId, fileQuery, projectId]);
 
   async function signIn() {
-    if (authBusy) return;
+    if (authBusy || authPending) return;
     setAuthBusy(true);
+    setAuthPending(true);
     setAuthError(null);
+    authTimeoutRef.current = window.setTimeout(() => {
+      authTimeoutRef.current = null;
+      setAuthPending(false);
+      setAuthError('Google sign-in did not finish. Close the browser flow and try again.');
+    }, 120_000);
     try {
       await signInWithGoogle();
     } catch (reason) {
+      clearAuthTimeout();
+      setAuthPending(false);
       setAuthError(readError(reason));
     } finally {
       setAuthBusy(false);
@@ -129,86 +273,252 @@ export function AIWorkspace({
     try {
       const { error: signOutError } = await supabase.auth.signOut();
       if (signOutError) throw signOutError;
-      setAnswer(null);
+      clearExplanationCache();
+      threadStore.clear();
+      askRequestIdRef.current += 1;
+      setLoading(false);
+      setMessages([]);
     } catch (reason) {
       setAuthError(readError(reason));
     }
   }
 
-  async function ask(mode: GeminiMode) {
-    if (loading || (mode === 'file' && !selectedPath)) return;
-    setLoading(true);
-    setError(null);
-    setAnswer(null);
-    const defaultQuestion =
-      mode === 'file'
+  function cancelSignIn() {
+    clearAuthTimeout();
+    setAuthPending(false);
+    setManualCallbackUrl('');
+    setAuthError(null);
+  }
+
+  async function submitManualCallback() {
+    const trimmed = manualCallbackUrl.trim();
+    if (!trimmed) return;
+    setAuthError(null);
+    try {
+      const handled = await handleGoogleAuthUrl(trimmed);
+      if (!handled) {
+        setAuthError('Paste the full astryx://auth/callback?... URL from your browser.');
+      }
+    } catch (reason) {
+      setAuthError(readError(reason));
+    }
+  }
+
+  async function sendMessage(overrideText?: string, overrideMode?: GeminiMode) {
+    const effectiveMode = overrideMode ?? mode;
+    if (loading || (effectiveMode === 'file' && !selectedPath)) return;
+
+    const effectiveFocus: MapFocusContext = {
+      selectedPath,
+      selectedFolder,
+      highlightedEdge,
+      viewMode: selectedFolder ? 'folder' : selectedPath ? 'file' : 'overview',
+    };
+    const { label: contextLabel, summary: focusSummary } = describeMapFocus(effectiveFocus);
+
+    const rawText = (overrideText ?? question).trim();
+    const defaultQuestion = highlightedEdge
+      ? `Explain why ${highlightedEdge.fromPath} depends on ${highlightedEdge.toPath} and how tightly coupled they are.`
+      : effectiveMode === 'file'
         ? `Explain ${selectedPath} and how it connects to the rest of the project.`
-        : mode === 'suggestions'
-          ? 'Suggest a few small structural improvements, with evidence and affected files.'
+        : effectiveMode === 'suggestions'
+          ? selectedFolder
+            ? `Review module ${selectedFolder}/ for structural improvements, with evidence and affected files.`
+            : 'Review the architecture for structural improvements, with evidence and affected files.'
           : selectedPath
             ? `Explain the architecture around ${selectedPath} and how its nearby files connect.`
-            : 'Explain the project architecture and its main dependency paths in plain language.';
+            : selectedFolder
+              ? `Explain the architecture of ${selectedFolder}/ and how it connects to the rest of the project.`
+              : 'Explain the project architecture and its main dependency paths.';
+    const promptText = rawText || defaultQuestion;
+
+    const requestId = ++askRequestIdRef.current;
+    const userMessage: ChatMessage = {
+      id: `u-${Date.now()}-${requestId}`,
+      role: 'user',
+      text: promptText,
+      mode: effectiveMode,
+      selectedPath,
+      contextLabel: focusSummary ? contextLabel : null,
+    };
+
+    setMessages((prev) => [...prev, userMessage]);
+    if (overrideText === undefined) setQuestion('');
+    setFilePickerOpen(false);
+    setLoading(true);
+
     try {
       const result = await explainCodebase({
         projectId,
         analysisId,
         selectedPath,
-        mode,
-        question: question.trim() || defaultQuestion,
+        selectedFolder,
+        focusSummary,
+        mode: effectiveMode,
+        question: promptText,
       });
-      setAnswer(result);
+      if (requestId === askRequestIdRef.current) {
+        setMessages((prev) => [
+          ...prev,
+          { id: `a-${Date.now()}-${requestId}`, role: 'assistant', answer: result },
+        ]);
+      }
     } catch (reason) {
-      setError(readError(reason));
+      if (requestId === askRequestIdRef.current) {
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `e-${Date.now()}-${requestId}`,
+            role: 'error',
+            text: readError(reason),
+            retryText: promptText,
+            retryMode: effectiveMode,
+          },
+        ]);
+      }
     } finally {
-      setLoading(false);
+      if (requestId === askRequestIdRef.current) {
+        setLoading(false);
+        questionInputRef.current?.focus();
+      }
     }
   }
 
+  function startNewChat() {
+    askRequestIdRef.current += 1;
+    setLoading(false);
+    setMessages([]);
+    setQuestion('');
+    questionInputRef.current?.focus();
+  }
+
+  function selectFile(path: string | null) {
+    setSelectedPath(path);
+    setSelectedFolder(null);
+    setHighlightedEdge(null);
+    setFileQuery('');
+    setFilePickerOpen(false);
+    if (!path) {
+      setMode((current) => (current === 'file' ? 'architecture' : current));
+    }
+  }
+
+  function clearFocusScope() {
+    setSelectedPath(null);
+    setSelectedFolder(null);
+    setHighlightedEdge(null);
+    setMode((current) => (current === 'file' ? 'architecture' : current));
+  }
+
+  const activeFocus = describeMapFocus({
+    selectedPath,
+    selectedFolder,
+    highlightedEdge,
+    viewMode: selectedFolder ? 'folder' : selectedPath ? 'file' : 'overview',
+  });
+  const hasScopedFocus = Boolean(activeFocus.summary);
+
+  const compact = layout === 'compact';
+  const fileSearchId = compact ? 'ai-file-search-compact' : 'ai-file-search-workspace';
+
   if (!session) {
     return (
-      <div className="mx-auto mt-12 max-w-md">
-        <section className="rounded-xl border border-border bg-card p-7 text-center sm:p-9">
-          <img className="mx-auto h-12 w-12 object-contain" src={brandLogo} alt="" />
-          <h2 className="mt-4 text-xl font-semibold">Sign in to ASTRYX</h2>
+      <div className={compact ? 'p-3' : 'mx-auto my-auto w-full max-w-md px-4 py-8'}>
+        <section className="rounded-lg border border-border bg-card p-6">
+          <div className="flex items-center gap-2.5">
+            <img className="h-6 w-6 object-contain" src={brandLogo} alt="" />
+            <h2 className="text-base font-semibold tracking-tight">Sign in to chat with ASTRYX</h2>
+          </div>
           <p className="mt-2 text-sm leading-6 text-muted-foreground">
-            Continue with Google to get AI-powered help with your codebase. No API key is needed.
+            Sign in with Google to ask read-only questions grounded in your latest local scan.
+            Source excerpts are sent only when you send a message.
           </p>
-          <button
-            className="mt-6 w-full rounded-md bg-sky-500 px-4 py-3 text-sm font-semibold text-slate-950 hover:bg-sky-400 disabled:cursor-not-allowed disabled:opacity-50"
-            type="button"
-            disabled={authBusy || !authReady || !supabase}
-            onClick={() => void signIn()}
-          >
-            {authBusy ? 'Opening Google sign-in…' : 'Continue with Google'}
-          </button>
+          <div className="mt-5 flex flex-wrap items-center gap-2">
+            <button
+              className="rounded-md bg-foreground px-4 py-2 text-xs font-medium text-background transition-opacity hover:opacity-90 disabled:opacity-45"
+              type="button"
+              disabled={authBusy || authPending || !authReady || !supabase}
+              onClick={() => void signIn()}
+            >
+              {authBusy
+                ? 'Opening browser…'
+                : authPending
+                  ? 'Waiting for browser sign-in…'
+                  : 'Continue with Google'}
+            </button>
+            {authPending && (
+              <button
+                className="rounded-md border border-border px-3 py-2 text-xs text-muted-foreground hover:border-border-strong hover:text-foreground"
+                type="button"
+                onClick={cancelSignIn}
+              >
+                Cancel
+              </button>
+            )}
+          </div>
+          {authPending && (
+            <details className="mt-4 border-t border-border pt-3">
+              <summary className="cursor-pointer text-xs text-muted-foreground hover:text-foreground">
+                Browser did not return to ASTRYX? Paste the callback URL
+              </summary>
+              <div className="mt-2 flex gap-2">
+                <input
+                  className="min-w-0 flex-1 rounded-md border border-border bg-background px-2.5 py-1.5 font-mono text-xs outline-none focus:border-border-strong"
+                  type="url"
+                  value={manualCallbackUrl}
+                  onChange={(event) => setManualCallbackUrl(event.target.value)}
+                  placeholder="astryx://auth/callback?code=..."
+                />
+                <button
+                  className="shrink-0 rounded-md border border-border-strong px-3 py-1.5 text-xs font-medium hover:bg-card-subtle disabled:opacity-45"
+                  type="button"
+                  disabled={!manualCallbackUrl.trim()}
+                  onClick={() => void submitManualCallback()}
+                >
+                  Complete
+                </button>
+              </div>
+            </details>
+          )}
           {authError && (
-            <p className="mt-4 text-sm text-rose-300" role="alert">
+            <p className="mt-4 text-xs text-rose-300" role="alert">
               {authError}
             </p>
           )}
-          <p className="mt-5 text-xs leading-5 text-muted-foreground">
-            Your files stay on this device unless you ask AI to analyze them.
-          </p>
         </section>
       </div>
     );
   }
 
   return (
-    <div className="mx-auto mt-6 max-w-5xl space-y-5">
-      <header className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="text-xl font-semibold">AI assistant</h2>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Ask about your latest scan. AI only sees context when you request an answer.
-          </p>
-        </div>
-        <div className="flex items-center gap-3">
-          <span className="hidden text-xs text-muted-foreground sm:inline">
-            {session.user.email}
+    <div className="flex h-full min-h-0 flex-col bg-background">
+      {/* Subtle chat topbar */}
+      <header
+        className={`flex shrink-0 items-center justify-between gap-2 border-b border-border ${compact ? 'px-3 py-2' : 'px-4 py-2.5 sm:px-6'}`}
+      >
+        <div className="flex min-w-0 items-center gap-2">
+          <img className="h-4 w-4 shrink-0 object-contain" src={brandLogo} alt="" />
+          <span className="truncate text-xs font-medium text-foreground">
+            {projectName ? projectName : 'Architecture AI'}
           </span>
+        </div>
+        <div className="flex shrink-0 items-center gap-1.5">
+          {messages.length > 0 && (
+            <button
+              className="rounded-md px-2 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-card hover:text-foreground"
+              type="button"
+              onClick={startNewChat}
+            >
+              New chat
+            </button>
+          )}
+          {!compact && (
+            <span className="hidden max-w-44 truncate text-[11px] text-muted-foreground md:inline">
+              {session.user.email}
+            </span>
+          )}
           <button
-            className="rounded border border-border px-3 py-1.5 text-xs text-muted-foreground hover:bg-card hover:text-foreground"
+            className="rounded-md border border-border px-2 py-1 text-[11px] text-muted-foreground transition-colors hover:border-border-strong hover:text-foreground"
             type="button"
             onClick={() => void signOut()}
           >
@@ -217,180 +527,556 @@ export function AIWorkspace({
         </div>
       </header>
 
-      <section className="rounded-lg border border-border bg-background p-5 sm:p-6">
-        <label className="block text-sm font-medium" htmlFor="ai-file-search">
-          File <span className="font-normal text-muted-foreground">(optional)</span>
-        </label>
-        <input
-          id="ai-file-search"
-          className="mt-2 w-full rounded-md border border-border bg-card px-3 py-2.5 text-sm outline-none focus:border-sky-400"
-          value={fileQuery}
-          onChange={(event) => setFileQuery(event.target.value)}
-          placeholder="Search files in this scan"
-          type="search"
-        />
-        {selectedPath && (
-          <div className="mt-2 flex items-center justify-between gap-3 rounded-md border border-border px-3 py-2">
-            <span className="min-w-0 truncate font-mono text-xs">
-              {selectedPath}
-              {selectedPath === mapSelectedPath && (
-                <span className="ml-2 font-sans text-muted-foreground">Map selection</span>
-              )}
-            </span>
-            <button
-              className="shrink-0 text-xs text-muted-foreground hover:text-foreground"
-              type="button"
-              onClick={() => setSelectedPath(null)}
-            >
-              Clear
-            </button>
-          </div>
-        )}
-        {fileQuery.trim() && (
-          <div className="mt-2 max-h-40 overflow-auto rounded-md border border-border">
-            {searchingFiles ? (
-              <p className="px-3 py-2 text-xs text-muted-foreground">Searching…</p>
-            ) : fileResults.length > 0 ? (
-              <ul className="divide-y divide-border">
-                {fileResults.slice(0, 10).map((file) => (
-                  <li key={file.relativePath}>
-                    <button
-                      className="w-full truncate px-3 py-2 text-left font-mono text-xs hover:bg-card"
-                      type="button"
-                      onClick={() => {
-                        setSelectedPath(file.relativePath);
-                        setFileQuery('');
-                      }}
-                    >
-                      {file.relativePath}
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="px-3 py-2 text-xs text-muted-foreground">
-                {fileError ?? 'No matching files.'}
-              </p>
-            )}
-          </div>
-        )}
-        {fileError && !fileQuery.trim() && (
-          <p className="mt-2 text-xs text-rose-300" role="status">
-            {fileError}
-          </p>
-        )}
-
-        <label className="mt-5 block text-sm font-medium" htmlFor="ai-question">
-          Question <span className="font-normal text-muted-foreground">(optional)</span>
-        </label>
-        <textarea
-          id="ai-question"
-          className="mt-2 min-h-24 w-full resize-y rounded-md border border-border bg-card px-3 py-2.5 text-sm leading-6 outline-none focus:border-sky-400"
-          maxLength={1_000}
-          value={question}
-          onChange={(event) => setQuestion(event.target.value)}
-          placeholder="Ask a question about this project"
-        />
-        <div className="mt-4 flex flex-wrap gap-2">
-          <button
-            className="rounded-md bg-sky-500 px-4 py-2.5 text-sm font-semibold text-slate-950 hover:bg-sky-400 disabled:cursor-not-allowed disabled:opacity-50"
-            type="button"
-            disabled={loading}
-            onClick={() => void ask('architecture')}
-          >
-            {loading ? 'Thinking…' : 'Explain architecture'}
-          </button>
-          <button
-            className="rounded-md border border-border px-4 py-2.5 text-sm hover:bg-card disabled:cursor-not-allowed disabled:opacity-50"
-            type="button"
-            disabled={loading || !selectedPath}
-            onClick={() => void ask('file')}
-          >
-            Explain file
-          </button>
-          <button
-            className="rounded-md border border-border px-4 py-2.5 text-sm hover:bg-card disabled:cursor-not-allowed disabled:opacity-50"
-            type="button"
-            disabled={loading}
-            onClick={() => void ask('suggestions')}
-          >
-            Suggest improvements
-          </button>
-        </div>
-        {error && (
-          <p
-            className="mt-4 rounded-md border border-rose-900/60 bg-rose-950/20 px-3 py-2 text-sm text-rose-200"
-            role="alert"
-          >
-            {error}
-          </p>
-        )}
-      </section>
-
-      {answer && (
-        <section
-          className="rounded-lg border border-border bg-card p-5 sm:p-6"
-          aria-labelledby="ai-answer-heading"
-          aria-live="polite"
+      {authError && (
+        <p
+          className="mx-3 mt-2 shrink-0 rounded-md border border-rose-500/30 bg-rose-950/20 px-3 py-2 text-xs text-rose-200"
+          role="alert"
         >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 id="ai-answer-heading" className="text-lg font-semibold">
-              Answer
-            </h3>
-            <span className="text-xs text-muted-foreground">{answer.model}</span>
-          </div>
-          <p className="mt-4 whitespace-pre-wrap text-sm leading-6">{answer.explanation}</p>
-          {answer.suggestions.length > 0 && (
-            <div className="mt-5">
-              <h4 className="text-sm font-semibold">Suggestions</h4>
-              <ul className="mt-2 grid gap-2 md:grid-cols-2">
-                {answer.suggestions.map((suggestion, index) => (
-                  <li
-                    className="rounded-md border border-border p-3"
-                    key={`${suggestion.title}:${index}`}
-                  >
-                    <p className="text-sm font-medium">{suggestion.title}</p>
-                    <p className="mt-1 text-sm leading-5 text-muted-foreground">
-                      {suggestion.reason}
-                    </p>
-                    {suggestion.affectedFiles.length > 0 && (
-                      <p className="mt-2 break-all font-mono text-xs text-sky-200">
-                        {suggestion.affectedFiles.join(', ')}
-                      </p>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-          {answer.citations.length > 0 && (
-            <div className="mt-5 border-t border-border pt-4">
-              <h4 className="text-sm font-semibold">Evidence</h4>
-              <ul className="mt-2 grid gap-2 md:grid-cols-2">
-                {answer.citations.map((citation, index) => (
-                  <li
-                    className="rounded-md border border-border px-3 py-2"
-                    key={`${citation.path}:${citation.line}:${index}`}
-                  >
-                    <p className="font-mono text-xs text-sky-200">
-                      {citation.path}:{citation.line}
-                    </p>
-                    <p className="mt-1 text-xs leading-5 text-muted-foreground">
-                      {citation.reason}
-                    </p>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-        </section>
+          {authError}
+        </p>
       )}
+
+      {/* Scrollable conversation thread */}
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <div
+          className={`mx-auto flex min-h-full w-full flex-col ${compact ? 'px-3 py-3' : 'max-w-3xl px-4 py-6 sm:px-6'}`}
+        >
+          {messages.length === 0 ? (
+            <div className="my-auto flex flex-col items-center py-6 text-center">
+              <img className="h-9 w-9 object-contain opacity-90" src={brandLogo} alt="" />
+              <h2 className="mt-3 text-base font-semibold tracking-tight text-foreground">
+                {highlightedEdge
+                  ? 'Ask about this dependency'
+                  : selectedPath
+                    ? `Ask about ${selectedPath.split('/').at(-1)}`
+                    : selectedFolder
+                      ? `Ask about ${selectedFolder}/`
+                      : projectName
+                        ? `Ask about ${projectName}`
+                        : 'Ask about this codebase'}
+              </h2>
+              <p className="mt-1 max-w-md text-xs leading-5 text-muted-foreground">
+                {hasScopedFocus
+                  ? `Focused on ${activeFocus.label}`
+                  : 'Ask anything about your codebase, dependencies, or structure.'}
+              </p>
+              <div
+                className={`mt-5 grid w-full gap-2 ${compact ? 'grid-cols-1' : 'max-w-xl sm:grid-cols-2'}`}
+              >
+                {highlightedEdge ? (
+                  <>
+                    <StarterChip
+                      title="Explain this dependency"
+                      detail={`${highlightedEdge.fromPath.split('/').at(-1)} → ${highlightedEdge.toPath.split('/').at(-1)}`}
+                      disabled={loading}
+                      onClick={() =>
+                        void sendMessage(
+                          `Explain why ${highlightedEdge.fromPath} imports ${highlightedEdge.toPath} and what symbols cross this boundary.`,
+                          'architecture',
+                        )
+                      }
+                    />
+                    <StarterChip
+                      title="Check coupling risk"
+                      detail="Is this link clean or tightly coupled?"
+                      disabled={loading}
+                      onClick={() =>
+                        void sendMessage(
+                          `Assess coupling between ${highlightedEdge.fromPath} and ${highlightedEdge.toPath} and suggest any cleaner boundary.`,
+                          'suggestions',
+                        )
+                      }
+                    />
+                  </>
+                ) : selectedPath ? (
+                  <>
+                    <StarterChip
+                      title="Explain this file"
+                      detail={selectedPath}
+                      disabled={loading}
+                      onClick={() =>
+                        void sendMessage(
+                          `Explain ${selectedPath}: its responsibility, key exports, and how it fits in the architecture.`,
+                          'file',
+                        )
+                      }
+                    />
+                    <StarterChip
+                      title="Trace callers & dependencies"
+                      detail="Who uses this file and what it relies on"
+                      disabled={loading}
+                      onClick={() =>
+                        void sendMessage(
+                          `Trace what imports ${selectedPath} and what it depends on, highlighting any critical paths.`,
+                          'architecture',
+                        )
+                      }
+                    />
+                    <StarterChip
+                      title="Review this area"
+                      detail="Coupling, complexity, or refactor ideas"
+                      disabled={loading}
+                      onClick={() =>
+                        void sendMessage(
+                          `Review ${selectedPath} and its immediate neighbors for concrete structural improvements.`,
+                          'suggestions',
+                        )
+                      }
+                    />
+                    <StarterChip
+                      title="Zoom out to whole repo"
+                      detail="Clear file focus and map the full system"
+                      disabled={loading}
+                      onClick={clearFocusScope}
+                    />
+                  </>
+                ) : selectedFolder ? (
+                  <>
+                    <StarterChip
+                      title={`Explain ${selectedFolder}/`}
+                      detail="Module responsibilities and internal flow"
+                      disabled={loading}
+                      onClick={() =>
+                        void sendMessage(
+                          `Explain the architecture of ${selectedFolder}/: its key files and how it connects to the rest of the repo.`,
+                          'architecture',
+                        )
+                      }
+                    />
+                    <StarterChip
+                      title="Review this module"
+                      detail="Coupling, hotspots, and boundaries"
+                      disabled={loading}
+                      onClick={() =>
+                        void sendMessage(
+                          `Review ${selectedFolder}/ for structural improvements, coupling issues, or simplification opportunities.`,
+                          'suggestions',
+                        )
+                      }
+                    />
+                  </>
+                ) : (
+                  <>
+                    <StarterChip
+                      title="Map major components"
+                      detail="Key modules and how they connect"
+                      disabled={loading}
+                      onClick={() =>
+                        void sendMessage(
+                          'Explain the main architectural areas and how their dependencies connect.',
+                          'architecture',
+                        )
+                      }
+                    />
+                    <StarterChip
+                      title="Trace a dependency path"
+                      detail="Follow how core files import each other"
+                      disabled={loading}
+                      onClick={() =>
+                        void sendMessage(
+                          'Trace an important dependency path and explain the role of each file.',
+                          'architecture',
+                        )
+                      }
+                    />
+                    <StarterChip
+                      title="Review structural risks"
+                      detail="Cycles, hotspots, and tight coupling"
+                      disabled={loading}
+                      onClick={() =>
+                        void sendMessage(
+                          'Review the architecture for potential structural improvements, using evidence and affected files.',
+                          'suggestions',
+                        )
+                      }
+                    />
+                    <StarterChip
+                      title="Focus a file to inspect"
+                      detail="Use @ File below to pick any scanned file"
+                      disabled={loading}
+                      onClick={() => setFilePickerOpen(true)}
+                    />
+                  </>
+                )}
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-5 pb-4">
+              {messages.map((msg) => {
+                if (msg.role === 'user') {
+                  return (
+                    <div key={msg.id} className="flex justify-end">
+                      <div className="max-w-[85%] rounded-2xl rounded-br-sm border border-border-strong bg-card px-3.5 py-2.5 text-sm leading-6 text-foreground">
+                        {(msg.contextLabel || msg.selectedPath) && (
+                          <p className="mb-1 truncate font-mono text-[11px] text-accent">
+                            @{msg.contextLabel ?? msg.selectedPath}
+                          </p>
+                        )}
+                        <p className="whitespace-pre-wrap">{msg.text}</p>
+                      </div>
+                    </div>
+                  );
+                }
+
+                if (msg.role === 'error') {
+                  return (
+                    <div key={msg.id} className="flex items-start gap-2.5">
+                      <div className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-rose-500/30 bg-rose-950/30 text-[11px] text-rose-300">
+                        !
+                      </div>
+                      <div className="min-w-0 flex-1 rounded-lg border border-rose-500/30 bg-rose-950/20 px-3.5 py-2.5 text-xs text-rose-200">
+                        <p>{msg.text}</p>
+                        <button
+                          type="button"
+                          disabled={loading}
+                          onClick={() => void sendMessage(msg.retryText, msg.retryMode)}
+                          className="mt-2 rounded border border-rose-500/40 px-2 py-0.5 text-[11px] font-medium text-rose-100 hover:bg-rose-950/40 disabled:opacity-45"
+                        >
+                          Retry
+                        </button>
+                      </div>
+                    </div>
+                  );
+                }
+
+                return (
+                  <div key={msg.id} className="flex items-start gap-2.5">
+                    <div className="mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-full border border-border bg-card">
+                      <img className="h-3.5 w-3.5 object-contain" src={brandLogo} alt="" />
+                    </div>
+                    <div className="min-w-0 flex-1 space-y-3">
+                      <div className="space-y-2 text-sm leading-6 text-foreground">
+                        <FormattedExplanation text={msg.answer.explanation} />
+                      </div>
+
+                      {msg.answer.suggestions.length > 0 && (
+                        <div className="space-y-1.5 pt-1">
+                          <p className="text-[11px] font-medium text-muted-foreground">
+                            Suggestions
+                          </p>
+                          <ul className="grid gap-2 sm:grid-cols-2">
+                            {msg.answer.suggestions.map((suggestion, index) => (
+                              <li
+                                className="rounded-lg border border-border bg-card p-3"
+                                key={`${suggestion.title}:${index}`}
+                              >
+                                <p className="text-xs font-semibold text-foreground">
+                                  {suggestion.title}
+                                </p>
+                                <p className="mt-1 text-xs leading-5 text-muted-foreground">
+                                  {suggestion.reason}
+                                </p>
+                                {suggestion.affectedFiles.length > 0 && (
+                                  <div className="mt-2 flex flex-wrap gap-1">
+                                    {suggestion.affectedFiles.map((filePath) =>
+                                      onSelectCitation ? (
+                                        <button
+                                          key={filePath}
+                                          type="button"
+                                          onClick={() => onSelectCitation(filePath, 1)}
+                                          className="break-all rounded border border-border-strong bg-background px-1.5 py-0.5 font-mono text-[11px] text-accent hover:bg-card-subtle"
+                                        >
+                                          {filePath}
+                                        </button>
+                                      ) : (
+                                        <span
+                                          key={filePath}
+                                          className="break-all rounded bg-background px-1.5 py-0.5 font-mono text-[11px] text-accent"
+                                        >
+                                          {filePath}
+                                        </span>
+                                      ),
+                                    )}
+                                  </div>
+                                )}
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+
+                      {msg.answer.citations.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                          {msg.answer.citations.map((citation, index) =>
+                            onSelectCitation ? (
+                              <button
+                                key={`${citation.path}:${citation.line}:${index}`}
+                                type="button"
+                                title={citation.reason}
+                                onClick={() => onSelectCitation(citation.path, citation.line)}
+                                className="inline-flex max-w-full items-center rounded-md border border-border bg-card-subtle px-2 py-0.5 font-mono text-[11px] text-accent transition-colors hover:border-border-strong hover:bg-card"
+                              >
+                                <span className="truncate">
+                                  {citation.path}:{citation.line}
+                                </span>
+                              </button>
+                            ) : (
+                              <span
+                                key={`${citation.path}:${citation.line}:${index}`}
+                                title={citation.reason}
+                                className="inline-flex max-w-full items-center rounded-md border border-border bg-card-subtle px-2 py-0.5 font-mono text-[11px] text-muted-foreground"
+                              >
+                                <span className="truncate">
+                                  {citation.path}:{citation.line}
+                                </span>
+                              </span>
+                            ),
+                          )}
+                        </div>
+                      )}
+
+                      <p className="font-mono text-[10px] text-muted-foreground/75">
+                        {msg.answer.model}
+                      </p>
+                    </div>
+                  </div>
+                );
+              })}
+
+              {loading && (
+                <div className="flex items-center gap-2.5" role="status">
+                  <div className="grid h-6 w-6 shrink-0 place-items-center rounded-full border border-border bg-card">
+                    <img className="h-3.5 w-3.5 object-contain" src={brandLogo} alt="" />
+                  </div>
+                  <span className="text-xs text-muted-foreground">
+                    Inspecting codebase context…
+                  </span>
+                </div>
+              )}
+              <div ref={messagesEndRef} />
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Bottom-docked chatbot composer */}
+      <div
+        className={`shrink-0 border-t border-border bg-background ${compact ? 'p-2.5' : 'px-4 py-3 sm:px-6'}`}
+      >
+        <div className={`mx-auto w-full ${compact ? '' : 'max-w-3xl'}`}>
+          {filePickerOpen && (
+            <div className="mb-2 rounded-lg border border-border-strong bg-card p-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  className="text-[11px] font-medium text-muted-foreground"
+                  htmlFor={fileSearchId}
+                >
+                  Attach file context
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setFilePickerOpen(false)}
+                  className="text-[11px] text-muted-foreground hover:text-foreground"
+                >
+                  Close
+                </button>
+              </div>
+              <input
+                id={fileSearchId}
+                autoFocus
+                className="mt-1.5 w-full rounded-md border border-border bg-background px-2.5 py-1.5 text-xs text-foreground outline-none placeholder:text-muted-foreground/70 focus:border-border-strong"
+                value={fileQuery}
+                onChange={(event) => setFileQuery(event.target.value)}
+                placeholder="Type a file path or name…"
+                type="search"
+              />
+              {fileQuery.trim() && (
+                <div className="mt-1.5 max-h-36 overflow-auto rounded-md border border-border bg-background">
+                  {searchingFiles ? (
+                    <p className="px-2.5 py-2 text-xs text-muted-foreground">Searching…</p>
+                  ) : fileResults.length > 0 ? (
+                    <ul className="divide-y divide-border">
+                      {fileResults.slice(0, 8).map((file) => (
+                        <li key={file.relativePath}>
+                          <button
+                            className="w-full break-all px-2.5 py-1.5 text-left font-mono text-[11px] text-muted-foreground hover:bg-card hover:text-foreground"
+                            type="button"
+                            onClick={() => selectFile(file.relativePath)}
+                          >
+                            {file.relativePath}
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="px-2.5 py-2 text-xs text-muted-foreground">
+                      {fileError ?? 'No matching files.'}
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          <div className="rounded-xl border border-border-strong bg-card p-2 transition-colors focus-within:border-accent/60">
+            {hasScopedFocus && (
+              <div className="mb-1.5 flex items-center gap-1.5 px-1">
+                <span className="inline-flex max-w-full items-center gap-1.5 rounded-md border border-border bg-card-subtle px-2 py-0.5 font-mono text-[11px] text-foreground">
+                  <span
+                    className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent"
+                    aria-hidden="true"
+                  />
+                  <span className="truncate">{activeFocus.label}</span>
+                  <button
+                    type="button"
+                    aria-label="Clear auto-detected focus"
+                    onClick={clearFocusScope}
+                    className="shrink-0 text-muted-foreground hover:text-foreground"
+                  >
+                    ×
+                  </button>
+                </span>
+              </div>
+            )}
+
+            <label className="sr-only" htmlFor={compact ? 'ai-question-compact' : 'ai-question'}>
+              Message ASTRYX AI
+            </label>
+            <textarea
+              ref={questionInputRef}
+              id={compact ? 'ai-question-compact' : 'ai-question'}
+              rows={compact ? 2 : 2}
+              className="max-h-40 min-h-[2.75rem] w-full resize-none bg-transparent px-2 py-1 text-sm leading-6 text-foreground outline-none placeholder:text-muted-foreground/65"
+              maxLength={1_000}
+              value={question}
+              onChange={(event) => setQuestion(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' && !event.shiftKey) {
+                  event.preventDefault();
+                  void sendMessage();
+                }
+              }}
+              placeholder="Ask anything about your codebase… (Enter to send)"
+            />
+
+            <div className="mt-1 flex flex-wrap items-center justify-between gap-2 px-1 pt-1">
+              <div className="flex flex-wrap items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setFilePickerOpen((open) => !open)}
+                  className={`rounded-md border px-2 py-1 text-[11px] font-medium transition-colors ${
+                    filePickerOpen || selectedPath
+                      ? 'border-border-strong bg-background text-foreground'
+                      : 'border-transparent text-muted-foreground hover:bg-background hover:text-foreground'
+                  }`}
+                >
+                  @ File
+                </button>
+                <span className="text-border-strong select-none" aria-hidden="true">
+                  |
+                </span>
+                <div className="flex items-center gap-0.5" role="group" aria-label="Chat mode">
+                  {MODE_OPTIONS.map((option) => (
+                    <button
+                      key={option.id}
+                      type="button"
+                      aria-pressed={mode === option.id}
+                      disabled={loading || (option.id === 'file' && !selectedPath)}
+                      onClick={() => setMode(option.id)}
+                      className={`rounded-md px-2 py-1 text-[11px] font-medium transition-colors ${
+                        mode === option.id
+                          ? 'bg-background text-foreground shadow-[inset_0_0_0_1px_var(--border-strong)]'
+                          : 'text-muted-foreground hover:text-foreground'
+                      } disabled:opacity-35`}
+                    >
+                      {option.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <button
+                className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-foreground text-xs font-semibold text-background transition-opacity hover:opacity-90 disabled:opacity-35"
+                type="button"
+                aria-label={loading ? 'Sending message' : 'Send message'}
+                title="Send (Enter)"
+                disabled={loading || (mode === 'file' && !selectedPath)}
+                onClick={() => void sendMessage()}
+              >
+                ↑
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
     </div>
   );
 }
 
+function StarterChip({
+  title,
+  detail,
+  disabled,
+  onClick,
+}: {
+  title: string;
+  detail: string;
+  disabled: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      className="rounded-lg border border-border bg-card px-3 py-2.5 text-left transition-colors hover:border-border-strong hover:bg-card-subtle disabled:opacity-40"
+      type="button"
+      disabled={disabled}
+      onClick={onClick}
+    >
+      <span className="block text-xs font-medium text-foreground">{title}</span>
+      <span className="mt-0.5 block truncate text-[11px] text-muted-foreground">{detail}</span>
+    </button>
+  );
+}
+
+function FormattedExplanation({ text }: { text: string }) {
+  const blocks = text.trim().split(/\n{2,}/);
+  return (
+    <>
+      {blocks.map((block, blockIndex) => {
+        const lines = block.split('\n').filter((line) => line.trim().length > 0);
+        const isBulletList = lines.length > 0 && lines.every((line) => /^\s*[-*•]\s+/.test(line));
+        if (isBulletList) {
+          return (
+            <ul key={blockIndex} className="list-disc space-y-1.5 pl-5">
+              {lines.map((line, lineIndex) => (
+                <li key={lineIndex}>{renderInlineFormatting(line.replace(/^\s*[-*•]\s+/, ''))}</li>
+              ))}
+            </ul>
+          );
+        }
+        return (
+          <p key={blockIndex} className="whitespace-pre-wrap">
+            {renderInlineFormatting(block)}
+          </p>
+        );
+      })}
+    </>
+  );
+}
+
+function renderInlineFormatting(text: string) {
+  const parts = text.split(/(`[^`]+`|\*\*[^*]+\*\*)/g);
+  return parts.map((part, index) => {
+    if (part.startsWith('`') && part.endsWith('`') && part.length >= 2) {
+      return (
+        <code
+          key={index}
+          className="rounded bg-card px-1.5 py-0.5 font-mono text-[12px] text-accent"
+        >
+          {part.slice(1, -1)}
+        </code>
+      );
+    }
+    if (part.startsWith('**') && part.endsWith('**') && part.length >= 4) {
+      return (
+        <strong key={index} className="font-semibold text-foreground">
+          {part.slice(2, -2)}
+        </strong>
+      );
+    }
+    return <Fragment key={index}>{part}</Fragment>;
+  });
+}
+
 function readError(error: unknown): string {
-  if (typeof error === 'string') return error;
-  if (error && typeof error === 'object' && 'message' in error) return String(error.message);
-  return 'The request could not be completed. Please try again.';
+  return readErrorMessage(error, 'The request could not be completed. Please try again.');
 }
