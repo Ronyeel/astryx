@@ -216,7 +216,7 @@ async fn explain_codebase_inner(
         },
     );
 
-    let graph = analysis_store::graph(
+    let mut graph = analysis_store::graph(
         &state.database,
         &project_id,
         &analysis_id,
@@ -228,29 +228,32 @@ async fn explain_codebase_inner(
     .await
     .map_err(|_| "Saved architecture data could not be loaded.".to_owned())?
     .ok_or_else(|| "This saved analysis is no longer available.".to_owned())?;
+
+    if selected_path.is_none() {
+        if let Ok(roots) = analysis_store::root_candidates(
+            &state.database,
+            &analysis_id,
+            selected_folder.as_deref(),
+            24,
+        )
+        .await
+        {
+            merge_root_candidates(&mut graph.nodes, roots);
+        }
+    }
+
     let cycles = analysis_store::top_cycles(&state.database, &analysis_id, MAX_CONTEXT_CYCLES)
         .await
         .map_err(|_| "Saved architecture cycles could not be loaded.".to_owned())?;
 
-    let symbol_paths: Vec<&str> = if let Some(path) = selected_path.as_deref() {
-        std::iter::once(path)
-            .chain(
-                graph
-                    .nodes
-                    .iter()
-                    .map(|node| node.relative_path.as_str())
-                    .filter(|p| *p != path),
-            )
-            .take(24)
-            .collect()
+    let root_reads = if selected_path.is_none() {
+        pick_architectural_roots(&graph.nodes, selected_folder.as_deref(), 2)
     } else {
-        graph
-            .nodes
-            .iter()
-            .take(24)
-            .map(|node| node.relative_path.as_str())
-            .collect()
+        Vec::new()
     };
+
+    let symbol_paths: Vec<&str> =
+        select_symbol_paths(&graph, selected_path.as_deref(), &root_reads, 24);
     let symbols = analysis_store::top_symbols_for_files(
         &state.database,
         &analysis_id,
@@ -263,11 +266,12 @@ async fn explain_codebase_inner(
     let excerpt_targets: Vec<(String, usize)> = if let Some(path) = selected_path.as_deref() {
         vec![(path.to_owned(), MAX_SOURCE_CONTEXT_LINES)]
     } else {
-        graph
-            .nodes
-            .iter()
-            .take(2)
-            .map(|node| (node.relative_path.clone(), MAX_HUB_EXCERPT_LINES))
+        // Emit secondary root first and #1 primary root last so Code Inspector opens
+        // and lands on the primary architectural root (never leaf style/theme files).
+        root_reads
+            .into_iter()
+            .rev()
+            .map(|path| (path, MAX_HUB_EXCERPT_LINES))
             .collect()
     };
     for (path, max_lines) in &excerpt_targets {
@@ -546,5 +550,243 @@ fn finalize_explanation(
         citations,
         model,
         usage,
+    }
+}
+
+fn merge_root_candidates(
+    nodes: &mut Vec<analysis_store::AnalysisGraphNode>,
+    roots: Vec<analysis_store::AnalysisGraphNode>,
+) {
+    let existing: HashSet<String> = nodes.iter().map(|n| n.relative_path.clone()).collect();
+    let mut additions: Vec<analysis_store::AnalysisGraphNode> = roots
+        .into_iter()
+        .filter(|candidate| !existing.contains(&candidate.relative_path))
+        .collect();
+    if additions.is_empty() {
+        return;
+    }
+    additions.append(nodes);
+    *nodes = additions;
+}
+
+fn file_stem_lower(path: &str) -> String {
+    let file_name = path.rsplit('/').next().unwrap_or(path);
+    let stem = file_name.split('.').next().unwrap_or(file_name);
+    stem.to_ascii_lowercase()
+}
+
+fn is_passive_utility_file(stem: &str) -> bool {
+    matches!(
+        stem,
+        "theme"
+            | "themes"
+            | "style"
+            | "styles"
+            | "color"
+            | "colors"
+            | "palette"
+            | "tokens"
+            | "constants"
+            | "constant"
+            | "types"
+            | "type"
+            | "interfaces"
+            | "fonts"
+            | "font"
+            | "icons"
+            | "icon"
+            | "assets"
+            | "config"
+            | "env"
+    )
+}
+
+fn is_entry_file(stem: &str) -> bool {
+    matches!(
+        stem,
+        "main"
+            | "app"
+            | "_app"
+            | "index"
+            | "_layout"
+            | "layout"
+            | "server"
+            | "lib"
+            | "mod"
+            | "program"
+            | "router"
+            | "routes"
+            | "cli"
+            | "entrypoint"
+            | "page"
+            | "bootstrap"
+            | "init"
+    )
+}
+
+fn score_architectural_root(
+    node: &analysis_store::AnalysisGraphNode,
+    selected_folder: Option<&str>,
+) -> i32 {
+    let path = node.relative_path.as_str();
+    let stem = file_stem_lower(path);
+    let in_deg = i32::try_from(node.in_degree).unwrap_or(100);
+    let out_deg = i32::try_from(node.out_degree).unwrap_or(100);
+
+    let mut score = 0i32;
+
+    if let Some(folder) = selected_folder {
+        let prefix = format!("{folder}/");
+        if path.starts_with(&prefix) {
+            score += 220;
+        }
+    }
+
+    // True architectural roots sit at the top of the dependency DAG (no local importers, active fan-out).
+    if in_deg == 0 && out_deg > 0 {
+        score += 140;
+    } else if out_deg > 0 && out_deg >= in_deg {
+        score += 65;
+    } else if out_deg > 0 {
+        score += 25;
+    } else if in_deg > 0 {
+        // Pure leaf dependencies imported everywhere (e.g. theme.js, constants.ts) should never lead.
+        score -= 110;
+    }
+
+    score += (out_deg.min(12)) * 4;
+
+    if is_entry_file(&stem) {
+        score += if out_deg > 0 { 80 } else { 15 };
+    }
+    if is_passive_utility_file(&stem) {
+        score -= 130;
+    }
+
+    let relative_part = selected_folder
+        .and_then(|folder| path.strip_prefix(&format!("{folder}/")))
+        .unwrap_or(path);
+    let depth = relative_part.matches('/').count() as i32;
+    score += (32 - depth * 8).max(0);
+
+    score
+}
+
+fn pick_architectural_roots(
+    nodes: &[analysis_store::AnalysisGraphNode],
+    selected_folder: Option<&str>,
+    count: usize,
+) -> Vec<String> {
+    if nodes.is_empty() || count == 0 {
+        return Vec::new();
+    }
+
+    let mut ranked: Vec<(&analysis_store::AnalysisGraphNode, i32)> = nodes
+        .iter()
+        .map(|node| (node, score_architectural_root(node, selected_folder)))
+        .collect();
+
+    ranked.sort_by(|(a, score_a), (b, score_b)| {
+        score_b
+            .cmp(score_a)
+            .then_with(|| a.relative_path.len().cmp(&b.relative_path.len()))
+            .then_with(|| a.relative_path.cmp(&b.relative_path))
+    });
+
+    ranked
+        .into_iter()
+        .take(count)
+        .map(|(node, _)| node.relative_path.clone())
+        .collect()
+}
+
+fn select_symbol_paths<'a>(
+    graph: &'a analysis_store::AnalysisGraphSnapshot,
+    selected_path: Option<&'a str>,
+    root_reads: &'a [String],
+    limit: usize,
+) -> Vec<&'a str> {
+    let mut chosen = Vec::with_capacity(limit);
+    let mut seen = HashSet::<&str>::new();
+
+    if let Some(path) = selected_path {
+        if seen.insert(path) {
+            chosen.push(path);
+        }
+        // Prioritize direct callers & dependencies of the selected file before unrelated files.
+        for edge in &graph.edges {
+            if chosen.len() >= limit {
+                break;
+            }
+            if edge.from_path == path && seen.insert(edge.to_path.as_str()) {
+                chosen.push(edge.to_path.as_str());
+            } else if edge.to_path == path && seen.insert(edge.from_path.as_str()) {
+                chosen.push(edge.from_path.as_str());
+            }
+        }
+    } else {
+        for path in root_reads {
+            if chosen.len() >= limit {
+                break;
+            }
+            if seen.insert(path.as_str()) {
+                chosen.push(path.as_str());
+            }
+        }
+    }
+
+    for node in &graph.nodes {
+        if chosen.len() >= limit {
+            break;
+        }
+        if seen.insert(node.relative_path.as_str()) {
+            chosen.push(node.relative_path.as_str());
+        }
+    }
+    chosen
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::analysis_store::AnalysisGraphNode;
+
+    fn node(path: &str, in_degree: i64, out_degree: i64) -> AnalysisGraphNode {
+        AnalysisGraphNode {
+            relative_path: path.to_owned(),
+            language: "javascript".to_owned(),
+            size_bytes: 1024,
+            in_degree,
+            out_degree,
+        }
+    }
+
+    #[test]
+    fn overview_prefers_architectural_roots_over_leaf_theme_files() {
+        let nodes = vec![
+            node("src/styles/theme.js", 38, 0),
+            node("src/utils/constants.js", 25, 0),
+            node("src/components/Button.jsx", 14, 1),
+            node("src/app/_layout.jsx", 0, 7),
+            node("src/App.jsx", 1, 5),
+        ];
+
+        let picked = pick_architectural_roots(&nodes, None, 2);
+        assert_eq!(picked[0], "src/app/_layout.jsx");
+        assert_eq!(picked[1], "src/App.jsx");
+    }
+
+    #[test]
+    fn folder_mode_prefers_entry_files_inside_selected_folder() {
+        let nodes = vec![
+            node("src/theme.js", 40, 0),
+            node("src/services/helpers.js", 6, 0),
+            node("src/services/apiService.js", 2, 4),
+            node("src/services/index.js", 0, 5),
+        ];
+
+        let picked = pick_architectural_roots(&nodes, Some("src/services"), 2);
+        assert_eq!(picked[0], "src/services/index.js");
+        assert_eq!(picked[1], "src/services/apiService.js");
     }
 }

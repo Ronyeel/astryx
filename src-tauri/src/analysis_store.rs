@@ -594,6 +594,57 @@ pub async fn graph(
     }))
 }
 
+pub async fn root_candidates(
+    pool: &SqlitePool,
+    analysis_id: &str,
+    folder_path: Option<&str>,
+    limit: usize,
+) -> Result<Vec<AnalysisGraphNode>, CommandError> {
+    let limit = to_i64(limit.clamp(1, 100));
+    let sql = if folder_path.is_some() {
+        "SELECT relative_path, language, size_bytes, in_degree, out_degree
+         FROM analysis_files
+         WHERE analysis_id = ?
+           AND relative_path >= (? || '/') AND relative_path < (? || '0')
+         ORDER BY
+           CASE WHEN in_degree = 0 AND out_degree > 0 THEN 0
+                WHEN out_degree > in_degree THEN 1
+                WHEN out_degree > 0 THEN 2
+                ELSE 3
+           END ASC,
+           out_degree DESC,
+           in_degree ASC,
+           length(relative_path) ASC,
+           relative_path ASC
+         LIMIT ?"
+    } else {
+        "SELECT relative_path, language, size_bytes, in_degree, out_degree
+         FROM analysis_files
+         WHERE analysis_id = ?
+         ORDER BY
+           CASE WHEN in_degree = 0 AND out_degree > 0 THEN 0
+                WHEN out_degree > in_degree THEN 1
+                WHEN out_degree > 0 THEN 2
+                ELSE 3
+           END ASC,
+           out_degree DESC,
+           in_degree ASC,
+           length(relative_path) ASC,
+           relative_path ASC
+         LIMIT ?"
+    };
+
+    let mut query = sqlx::query_as::<_, AnalysisGraphNode>(sql).bind(analysis_id);
+    if let Some(folder_path) = folder_path {
+        query = query.bind(folder_path).bind(folder_path);
+    }
+    query
+        .bind(limit)
+        .fetch_all(pool)
+        .await
+        .map_err(|error| CommandError::database("analysis_root_candidates", error))
+}
+
 pub async fn top_symbols_for_files(
     pool: &SqlitePool,
     analysis_id: &str,

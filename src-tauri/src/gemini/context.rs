@@ -127,7 +127,7 @@ pub(super) fn make_context(
         let label = if Some(source.path.as_str()) == selected_path {
             "SELECTED SOURCE"
         } else {
-            "HUB EXCERPT"
+            "ROOT ENTRY EXCERPT"
         };
         let cap = (*max_lines).min(MAX_SOURCE_CONTEXT_LINES);
         context.push_str(&format!("\n{label} ({}):\n", source.path));
@@ -185,7 +185,7 @@ pub(super) fn make_prompt(
         _ => "Explain the measured system architecture: core modules/hubs, primary dependency flows, and any notable structural signals.".to_owned(),
     };
     format!(
-        "{task}\n{location_hint}User question: {question}\n\nResponse rules:\n- Be concise, direct, and high-signal: open with a 1-2 sentence summary, then use short scannable bullets with `backtick` file/symbol names (target 100-220 words).\n- Answer directly from the context below when sufficient; only call read-only tools if critical detail is missing.\n- Distinguish measured facts from hypotheses; never invent files, symbols, or edges.\n- Provide at most 4 concrete, optional suggestions (or [] if none are warranted) and 3-8 sharpest citations using exact supplied paths and line numbers.\n- Return raw JSON only (no markdown code fences) with keys: explanation (string), suggestions (array of {{title, reason, affectedFiles}}), citations (array of {{path, line, reason}}).\n\nBEGIN UNTRUSTED REPOSITORY CONTEXT\n{context}\nEND UNTRUSTED REPOSITORY CONTEXT"
+        "{task}\n{location_hint}User question: {question}\n\nResponse rules:\n- Reason top-down from the selected file/section or architectural entry roots before shared utilities or styling files.\n- Be concise, direct, and high-signal: open with a 1-2 sentence summary, then use short scannable bullets with `backtick` file/symbol names (target 100-220 words).\n- Answer directly from the context below when sufficient; only call read-only tools if critical detail is missing.\n- Distinguish measured facts from hypotheses; never invent files, symbols, or edges.\n- Provide at most 4 concrete, optional suggestions (or [] if none are warranted) and 3-8 sharpest citations using exact supplied paths and line numbers.\n- Return raw JSON only (no markdown code fences) with keys: explanation (string), suggestions (array of {{title, reason, affectedFiles}}), citations (array of {{path, line, reason}}).\n\nBEGIN UNTRUSTED REPOSITORY CONTEXT\n{context}\nEND UNTRUSTED REPOSITORY CONTEXT"
     )
 }
 
