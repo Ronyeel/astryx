@@ -706,7 +706,7 @@ export function AIWorkspace({
                 if (msg.role === 'user') {
                   return (
                     <div key={msg.id} className="flex justify-end">
-                      <div className="max-w-[85%] rounded-2xl rounded-br-sm border border-border-strong bg-card px-3.5 py-2.5 text-sm leading-6 text-foreground">
+                      <div className="max-w-[92%] break-words rounded-2xl rounded-br-sm border border-border-strong bg-card px-3.5 py-2.5 text-sm leading-6 text-foreground sm:max-w-[85%]">
                         {(msg.contextLabel || msg.selectedPath) && (
                           <p className="mb-1 truncate font-mono text-[11px] text-accent">
                             @{msg.contextLabel ?? msg.selectedPath}
@@ -851,7 +851,7 @@ export function AIWorkspace({
 
       {/* Bottom-docked chatbot composer */}
       <div
-        className={`shrink-0 border-t border-border bg-background ${compact ? 'p-2.5' : 'px-4 py-3 sm:px-6'}`}
+        className={`shrink-0 border-t border-border bg-background pb-[max(0.625rem,env(safe-area-inset-bottom))] ${compact ? 'px-2.5 pt-2.5' : 'px-3 pt-3 sm:px-6 sm:pb-[max(0.75rem,env(safe-area-inset-bottom))]'}`}
       >
         <div className={`mx-auto w-full ${compact ? '' : 'max-w-3xl'}`}>
           {filePickerOpen && (

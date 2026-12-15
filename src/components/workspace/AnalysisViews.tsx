@@ -106,14 +106,14 @@ export function ProjectsView({
               return (
                 <li
                   key={project.id}
-                  className={`flex flex-wrap items-center justify-between gap-4 px-4 py-3.5 transition-colors first:rounded-t-lg last:rounded-b-lg ${isCurrent ? 'bg-card-subtle' : 'hover:bg-card-subtle/60'}`}
+                  className={`flex flex-col gap-3 px-4 py-3.5 transition-colors first:rounded-t-lg last:rounded-b-lg sm:flex-row sm:items-center sm:justify-between sm:gap-4 ${isCurrent ? 'bg-card-subtle' : 'hover:bg-card-subtle/60'}`}
                   aria-current={isCurrent ? 'true' : undefined}
                 >
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
                       <p className="truncate text-sm font-medium">{project.displayName}</p>
                       {isCurrent && (
-                        <span className="rounded bg-border px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">
+                        <span className="shrink-0 rounded bg-border px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">
                           Active
                         </span>
                       )}
@@ -122,7 +122,7 @@ export function ProjectsView({
                       {project.rootPath}
                     </p>
                   </div>
-                  <div className="flex shrink-0 items-center gap-2">
+                  <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
                     {confirmRemoveId === project.id ? (
                       <>
                         <span className="text-xs text-muted-foreground">
@@ -309,7 +309,7 @@ export function OverviewModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 sm:items-center sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="overview-modal-title"
@@ -317,7 +317,7 @@ export function OverviewModal({
         if (event.target === event.currentTarget) onClose();
       }}
     >
-      <div className="flex max-h-[82vh] w-full max-w-lg flex-col overflow-hidden rounded-lg border border-border-strong bg-background shadow-2xl">
+      <div className="flex max-h-[88dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-xl border border-border-strong bg-background shadow-2xl sm:max-h-[82vh] sm:rounded-lg">
         <header className="flex items-start justify-between gap-3 border-b border-border px-5 py-4">
           <div className="min-w-0">
             <div className="flex items-center gap-2">
@@ -532,7 +532,7 @@ export function OverviewModal({
           )}
         </div>
 
-        <footer className="flex items-center justify-between gap-2 border-t border-border bg-card-subtle px-5 py-3">
+        <footer className="flex items-center justify-between gap-2 border-t border-border bg-card-subtle px-5 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
           <button
             type="button"
             className="text-xs text-muted-foreground transition-colors hover:text-foreground disabled:opacity-45"
@@ -567,7 +567,7 @@ export function OverviewModal({
 
 function PropertyRow({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="flex items-baseline justify-between gap-4 py-2.5">
+    <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 py-2.5">
       <dt className="shrink-0 text-muted-foreground">{label}</dt>
       <dd className="min-w-0 text-right">{children}</dd>
     </div>

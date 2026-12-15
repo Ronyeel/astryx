@@ -131,6 +131,8 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
   const lastFrameTimeRef = useRef(0);
   const sizeRef = useRef({ width: 0, height: 0, dpr: 1 });
   const hoveredIdRef = useRef<string | null>(null);
+  const activePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const pinchRef = useRef<{ dist: number; midX: number; midY: number } | null>(null);
   const dragRef = useRef<{
     active: boolean;
     moved: boolean;
@@ -860,6 +862,25 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
       inertiaRef.current.vx = 0;
       inertiaRef.current.vy = 0;
       canvas.setPointerCapture(event.pointerId);
+
+      const rect = canvas.getBoundingClientRect();
+      const px = event.clientX - rect.left;
+      const py = event.clientY - rect.top;
+      activePointersRef.current.set(event.pointerId, { x: px, y: py });
+
+      if (activePointersRef.current.size === 2) {
+        const pts = [...activePointersRef.current.values()];
+        pinchRef.current = {
+          dist: Math.max(10, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y)),
+          midX: (pts[0].x + pts[1].x) * 0.5,
+          midY: (pts[0].y + pts[1].y) * 0.5,
+        };
+        dragRef.current.active = false;
+        dragRef.current.moved = true;
+        if (hoveredIdRef.current !== null) hoveredIdRef.current = null;
+        return;
+      }
+
       const now = performance.now();
       dragRef.current = {
         active: true,
@@ -879,6 +900,33 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
       const rect = canvas.getBoundingClientRect();
       const mx = event.clientX - rect.left;
       const my = event.clientY - rect.top;
+
+      if (activePointersRef.current.has(event.pointerId)) {
+        activePointersRef.current.set(event.pointerId, { x: mx, y: my });
+      }
+
+      if (activePointersRef.current.size >= 2 && pinchRef.current) {
+        const pts = [...activePointersRef.current.values()];
+        const dist = Math.max(10, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
+        const midX = (pts[0].x + pts[1].x) * 0.5;
+        const midY = (pts[0].y + pts[1].y) * 0.5;
+        const prev = pinchRef.current;
+
+        const cam = cameraRef.current;
+        const scaleFactor = dist / prev.dist;
+        const nextZoom = clamp(cam.zoom * scaleFactor, MIN_ZOOM, MAX_ZOOM);
+        const worldX = (prev.midX - cam.x) / cam.zoom;
+        const worldY = (prev.midY - cam.y) / cam.zoom;
+
+        cameraRef.current = {
+          x: midX - worldX * nextZoom,
+          y: midY - worldY * nextZoom,
+          zoom: nextZoom,
+        };
+        pinchRef.current = { dist, midX, midY };
+        scheduleDraw();
+        return;
+      }
 
       if (dragRef.current.active) {
         const dx = event.clientX - dragRef.current.startX;
@@ -926,12 +974,21 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
     };
 
     const onPointerUp = (event: PointerEvent) => {
-      if (!dragRef.current.active) return;
-      const wasMoved = dragRef.current.moved;
-      dragRef.current.active = false;
+      activePointersRef.current.delete(event.pointerId);
       if (canvas.hasPointerCapture(event.pointerId)) {
         canvas.releasePointerCapture(event.pointerId);
       }
+
+      if (pinchRef.current) {
+        if (activePointersRef.current.size < 2) {
+          pinchRef.current = null;
+        }
+        return;
+      }
+
+      if (!dragRef.current.active) return;
+      const wasMoved = dragRef.current.moved;
+      dragRef.current.active = false;
 
       // Drop stale inertia if the user paused before releasing
       if (!wasMoved || performance.now() - inertiaRef.current.lastTime > 65) {
@@ -1026,7 +1083,7 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
               150,
             );
           }}
-          className="flex h-7 w-7 items-center justify-center border-b border-border text-sm text-muted-foreground transition-colors hover:bg-background hover:text-foreground"
+          className="flex h-9 w-9 items-center justify-center border-b border-border text-sm text-muted-foreground transition-colors hover:bg-background hover:text-foreground sm:h-7 sm:w-7"
         >
           +
         </button>
@@ -1047,7 +1104,7 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
               150,
             );
           }}
-          className="flex h-7 w-7 items-center justify-center border-b border-border text-sm text-muted-foreground transition-colors hover:bg-background hover:text-foreground"
+          className="flex h-9 w-9 items-center justify-center border-b border-border text-sm text-muted-foreground transition-colors hover:bg-background hover:text-foreground sm:h-7 sm:w-7"
         >
           −
         </button>
@@ -1059,7 +1116,7 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
             const vp = computeFitViewport(undefined, 0.14, 1.6);
             if (vp) animateCameraTo(vp, 220);
           }}
-          className="flex h-7 w-7 items-center justify-center text-[11px] font-medium text-muted-foreground transition-colors hover:bg-background hover:text-foreground"
+          className="flex h-9 w-9 items-center justify-center text-xs font-medium text-muted-foreground transition-colors hover:bg-background hover:text-foreground sm:h-7 sm:w-7 sm:text-[11px]"
         >
           ⊡
         </button>

@@ -820,7 +820,7 @@ export default function ArchitectureMap({
           headerSearchTarget,
         )}
       <nav
-        className="grid shrink-0 grid-cols-4 border-b border-border xl:hidden"
+        className="grid shrink-0 grid-cols-4 border-b border-border bg-card-subtle xl:hidden"
         aria-label="Map workspace"
       >
         {(
@@ -836,7 +836,7 @@ export default function ArchitectureMap({
             type="button"
             aria-current={workspacePane === pane ? 'page' : undefined}
             onClick={() => setWorkspacePane(pane)}
-            className={`min-h-11 border-b-2 px-3 text-sm font-medium ${workspacePane === pane ? 'border-foreground text-foreground' : 'border-transparent text-muted-foreground'}`}
+            className={`min-h-10 border-b-2 px-2 text-xs font-medium transition-colors ${workspacePane === pane ? 'border-accent text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground'}`}
           >
             {label}
           </button>
@@ -1210,7 +1210,7 @@ export default function ArchitectureMap({
         <div
           className={`${workspacePane === 'map' ? 'flex' : 'hidden xl:flex'} h-full min-h-0 min-w-0 flex-col overflow-hidden bg-background`}
         >
-          <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-border bg-card-subtle px-3">
+          <div className="flex min-h-9 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-card-subtle px-3 py-1.5 sm:h-9 sm:flex-nowrap sm:py-0">
             <div className="flex items-center gap-3 text-xs tabular-nums text-muted-foreground">
               <span>
                 {filteredFiles.length.toLocaleString()}

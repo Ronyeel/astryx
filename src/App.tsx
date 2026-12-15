@@ -247,9 +247,9 @@ export default function App() {
     <main
       className={`flex w-full flex-col bg-background text-foreground ${isFullHeightPage ? 'h-dvh overflow-hidden' : 'min-h-dvh'}`}
     >
-      <header className="sticky top-0 z-30 shrink-0 bg-card-subtle">
+      <header className="sticky top-0 z-30 shrink-0 bg-card-subtle pt-[env(safe-area-inset-top)]">
         {/* Slim workbench title bar */}
-        <div className="flex h-10 items-center justify-between gap-3 border-b border-border px-3 sm:px-4">
+        <div className="flex min-h-10 flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-b border-border px-3 py-1.5 sm:px-4 md:h-10 md:flex-nowrap md:py-0">
           <div className="flex min-w-0 items-center gap-2">
             <button
               type="button"
@@ -268,7 +268,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setActivePage('projects')}
-                  className="min-w-0 max-w-44 truncate rounded px-1.5 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-card hover:text-foreground sm:max-w-64"
+                  className="min-w-0 max-w-36 truncate rounded px-1.5 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-card hover:text-foreground sm:max-w-64"
                   title={activeProject.rootPath}
                 >
                   {activeProject.displayName}
@@ -280,7 +280,7 @@ export default function App() {
           {isMapPage && (
             <div
               id="map-node-search-slot"
-              className="mx-1 min-w-0 max-w-lg flex-1 sm:mx-3"
+              className="order-last w-full min-w-0 md:order-none md:mx-2 md:w-auto md:max-w-lg md:flex-1"
               aria-label="Search map nodes"
             />
           )}
@@ -306,9 +306,9 @@ export default function App() {
           </div>
         </div>
 
-        {/* VS Code-style flush editor tab bar */}
+        {/* VS Code-style flush editor tab bar (equal-width touch targets on mobile) */}
         <nav
-          className="flex h-9 items-stretch overflow-x-auto bg-card-subtle"
+          className="flex h-10 items-stretch overflow-x-auto bg-card-subtle sm:h-9"
           role="tablist"
           aria-label="Workspace tabs"
         >
@@ -324,7 +324,7 @@ export default function App() {
                 aria-current={current ? 'page' : undefined}
                 disabled={disabled}
                 onClick={() => setActivePage(page.id)}
-                className={`group relative flex shrink-0 items-center gap-2 border-r border-b px-3.5 text-xs font-medium transition-colors ${
+                className={`group relative flex flex-1 shrink-0 items-center justify-center gap-2 border-r border-b px-3 text-xs font-medium transition-colors sm:flex-none sm:justify-start sm:px-3.5 ${
                   current
                     ? 'border-r-border border-b-background bg-background text-foreground'
                     : 'border-r-border border-b-border bg-card-subtle text-muted-foreground hover:bg-card hover:text-foreground'
@@ -345,7 +345,7 @@ export default function App() {
             );
           })}
           <div
-            className="min-w-4 flex-1 border-b border-border bg-card-subtle"
+            className="hidden min-w-4 flex-1 border-b border-border bg-card-subtle sm:block"
             aria-hidden="true"
           />
         </nav>
@@ -403,10 +403,10 @@ export default function App() {
       <section
         className={
           isMapPage
-            ? 'flex min-h-0 flex-1 flex-col overflow-hidden px-2 py-2 sm:px-3'
+            ? 'flex min-h-0 flex-1 flex-col overflow-hidden sm:px-2 sm:py-2 md:px-3'
             : isAiPage
               ? 'flex min-h-0 flex-1 flex-col overflow-hidden'
-              : 'mx-auto w-full max-w-5xl flex-1 px-4 py-6 sm:px-6 lg:py-8'
+              : 'mx-auto w-full max-w-5xl flex-1 px-3 py-5 sm:px-6 lg:py-8'
         }
       >
         {projectError && (
