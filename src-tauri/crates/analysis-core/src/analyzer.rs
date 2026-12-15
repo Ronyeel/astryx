@@ -2,15 +2,21 @@
 
 use std::{
     error::Error,
-    fmt, fs,
-    path::{Path, PathBuf},
-    sync::atomic::{AtomicBool, Ordering},
+    fmt,
+    fs::{self, File},
+    io::Read,
+    path::Path,
+    sync::{
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+        mpsc,
+    },
+    thread,
     time::{Duration, Instant},
 };
 
 use tree_sitter::{Language, Node, Parser};
 
-use crate::scanner::{scan_repository, ScanOptions, ScanStats, ScannedFile};
+use crate::scanner::{scan_repository_with_root, ScanOptions, ScanStats, ScannedFile};
 
 const MAX_ANALYZED_FILES: usize = 10_000;
 const MAX_ANALYSIS_BYTES: u64 = 512 * 1024 * 1024;
@@ -19,6 +25,8 @@ const MAX_SYMBOL_RECORDS: usize = 100_000;
 const MAX_IMPORT_REFERENCES: usize = 50_000;
 const MAX_AST_NODES_PER_FILE: usize = 250_000;
 const PARSE_TIMEOUT_MICROS: u64 = 300_000;
+const MAX_WORKER_THREADS: usize = 4;
+const RETAINED_READ_BUFFER_CAP: usize = 256 * 1024;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SymbolKind {
@@ -147,18 +155,16 @@ where
         return Err(AnalysisError::InvalidOptions);
     }
 
-    let scan = scan_repository(root, options.scan, cancellation, |progress| {
-        on_progress(AnalysisProgress {
-            phase: "discovering",
-            processed_files: progress.source_files,
-            total_files: 0,
-            symbols_found: 0,
-        });
-    })
-    .map_err(AnalysisError::Scan)?;
-    let canonical_root = root
-        .canonicalize()
-        .map_err(|_| AnalysisError::Scan(crate::scanner::ScanError::InvalidRoot))?;
+    let (scan, canonical_root) =
+        scan_repository_with_root(root, options.scan, cancellation, |progress| {
+            on_progress(AnalysisProgress {
+                phase: "discovering",
+                processed_files: progress.source_files,
+                total_files: 0,
+                symbols_found: 0,
+            });
+        })
+        .map_err(AnalysisError::Scan)?;
 
     let mut report = AnalysisReport {
         scan_stats: scan.stats.clone(),
@@ -202,59 +208,57 @@ where
         symbols_found: 0,
     });
 
-    for (index, file) in selected_files.into_iter().enumerate() {
-        if started_at.elapsed() >= options.max_duration {
-            report.stats.files_skipped_by_limit = report
-                .stats
-                .files_skipped_by_limit
-                .saturating_add(files_to_analyze.saturating_sub(index));
-            report.stats.truncated = true;
-            break;
-        }
-        if cancellation.load(Ordering::Relaxed) {
-            report.stats.cancelled = true;
-            break;
-        }
+    let worker_count = if files_to_analyze >= 16 {
+        thread::available_parallelism()
+            .map(|count| count.get())
+            .unwrap_or(1)
+            .clamp(1, MAX_WORKER_THREADS)
+    } else {
+        1
+    };
 
-        match analyze_file(&canonical_root, file, options) {
-            Ok(Some(file_result)) => {
-                report.stats.files_analyzed += 1;
-                if file_result.has_syntax_errors {
-                    report.stats.files_with_syntax_errors += 1;
-                }
-                if file_result.truncated {
-                    report.stats.truncated = true;
-                }
-                report.stats.symbols_found = report
+    if worker_count == 1 {
+        let mut parsers = ParserCache::new(options.parse_timeout_micros);
+        let mut read_buf = Vec::new();
+        for (index, file) in selected_files.into_iter().enumerate() {
+            if started_at.elapsed() >= options.max_duration {
+                report.stats.files_skipped_by_limit = report
                     .stats
-                    .symbols_found
-                    .saturating_add(file_result.symbols.len());
-                report.stats.imports_found = report
-                    .stats
-                    .imports_found
-                    .saturating_add(file_result.imports.len());
-                let symbols_truncated =
-                    append_bounded(&mut report.symbols, file_result.symbols, MAX_SYMBOL_RECORDS);
-                let imports_truncated = append_bounded(
-                    &mut report.imports,
-                    file_result.imports,
-                    MAX_IMPORT_REFERENCES,
-                );
-                report.stats.truncated |= symbols_truncated || imports_truncated;
+                    .files_skipped_by_limit
+                    .saturating_add(files_to_analyze.saturating_sub(index));
+                report.stats.truncated = true;
+                break;
             }
-            Ok(None) => report.stats.files_timed_out += 1,
-            Err(()) => report.stats.files_unavailable += 1,
-        }
+            if cancellation.load(Ordering::Relaxed) {
+                report.stats.cancelled = true;
+                break;
+            }
 
-        let completed = index + 1;
-        if completed % 32 == 0 || completed == files_to_analyze {
-            on_progress(AnalysisProgress {
-                phase: "parsing",
-                processed_files: completed,
-                total_files: files_to_analyze,
-                symbols_found: report.stats.symbols_found,
-            });
+            let file_result =
+                analyze_file(&canonical_root, file, options, &mut parsers, &mut read_buf);
+            commit_file_result(&mut report, file_result);
+
+            let completed = index + 1;
+            if completed % 32 == 0 || completed == files_to_analyze {
+                on_progress(AnalysisProgress {
+                    phase: "parsing",
+                    processed_files: completed,
+                    total_files: files_to_analyze,
+                    symbols_found: report.stats.symbols_found,
+                });
+            }
         }
+    } else {
+        analyze_parallel(
+            &canonical_root,
+            &selected_files,
+            options,
+            cancellation,
+            started_at,
+            worker_count,
+            &mut report,
+            &mut on_progress,
+        );
     }
 
     report.stats.cancelled |= cancellation.load(Ordering::Relaxed);
@@ -276,6 +280,134 @@ where
     Ok(report)
 }
 
+#[allow(clippy::too_many_arguments)]
+fn analyze_parallel<F>(
+    canonical_root: &Path,
+    selected_files: &[&ScannedFile],
+    options: AnalysisOptions,
+    cancellation: &AtomicBool,
+    started_at: Instant,
+    worker_count: usize,
+    report: &mut AnalysisReport,
+    on_progress: &mut F,
+) where
+    F: FnMut(AnalysisProgress),
+{
+    let total = selected_files.len();
+    let next_index = AtomicUsize::new(0);
+    let stop_workers = AtomicBool::new(false);
+    let (sender, receiver) = mpsc::sync_channel::<(usize, Result<Option<FileAnalysis>, ()>)>(64);
+
+    thread::scope(|scope| {
+        for _ in 0..worker_count {
+            let sender = sender.clone();
+            let next_index = &next_index;
+            let stop_workers = &stop_workers;
+            scope.spawn(move || {
+                let mut parsers = ParserCache::new(options.parse_timeout_micros);
+                let mut read_buf = Vec::new();
+                loop {
+                    if stop_workers.load(Ordering::Relaxed)
+                        || cancellation.load(Ordering::Relaxed)
+                    {
+                        break;
+                    }
+                    let index = next_index.fetch_add(1, Ordering::Relaxed);
+                    if index >= total {
+                        break;
+                    }
+                    let result = analyze_file(
+                        canonical_root,
+                        selected_files[index],
+                        options,
+                        &mut parsers,
+                        &mut read_buf,
+                    );
+                    if sender.send((index, result)).is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+        drop(sender);
+
+        // Buffer out-of-order results until contiguous indices arrive so symbol and import
+        // truncation remain 100% deterministic across runs and thread counts.
+        let mut pending: Vec<Option<Result<Option<FileAnalysis>, ()>>> = Vec::new();
+        pending.resize_with(total, || None);
+        let mut next_commit = 0usize;
+
+        while let Ok((index, result)) = receiver.recv() {
+            pending[index] = Some(result);
+            while next_commit < total {
+                let Some(ready) = pending[next_commit].take() else {
+                    break;
+                };
+                if started_at.elapsed() >= options.max_duration {
+                    stop_workers.store(true, Ordering::Relaxed);
+                    report.stats.files_skipped_by_limit = report
+                        .stats
+                        .files_skipped_by_limit
+                        .saturating_add(total.saturating_sub(next_commit));
+                    report.stats.truncated = true;
+                    break;
+                }
+                if cancellation.load(Ordering::Relaxed) {
+                    stop_workers.store(true, Ordering::Relaxed);
+                    report.stats.cancelled = true;
+                    break;
+                }
+                commit_file_result(report, ready);
+                next_commit += 1;
+                if next_commit % 32 == 0 || next_commit == total {
+                    on_progress(AnalysisProgress {
+                        phase: "parsing",
+                        processed_files: next_commit,
+                        total_files: total,
+                        symbols_found: report.stats.symbols_found,
+                    });
+                }
+            }
+            if stop_workers.load(Ordering::Relaxed) {
+                break;
+            }
+        }
+        drop(receiver);
+    });
+}
+
+fn commit_file_result(report: &mut AnalysisReport, file_result: Result<Option<FileAnalysis>, ()>) {
+    match file_result {
+        Ok(Some(file_result)) => {
+            report.stats.files_analyzed += 1;
+            if file_result.has_syntax_errors {
+                report.stats.files_with_syntax_errors += 1;
+            }
+            if file_result.truncated {
+                report.stats.truncated = true;
+            }
+            report.stats.symbols_found = report
+                .stats
+                .symbols_found
+                .saturating_add(file_result.symbols.len());
+            report.stats.imports_found = report
+                .stats
+                .imports_found
+                .saturating_add(file_result.imports.len());
+            let symbols_truncated =
+                append_bounded(&mut report.symbols, file_result.symbols, MAX_SYMBOL_RECORDS);
+            let imports_truncated = append_bounded(
+                &mut report.imports,
+                file_result.imports,
+                MAX_IMPORT_REFERENCES,
+            );
+            report.stats.truncated |= symbols_truncated || imports_truncated;
+        }
+        Ok(None) => report.stats.files_timed_out += 1,
+        Err(()) => report.stats.files_unavailable += 1,
+    }
+}
+
 struct FileAnalysis {
     symbols: Vec<Symbol>,
     imports: Vec<ImportReference>,
@@ -283,12 +415,58 @@ struct FileAnalysis {
     truncated: bool,
 }
 
+#[derive(Clone, Copy)]
+enum ParserFlavor {
+    TypeScript,
+    Tsx,
+    JavaScript,
+}
+
+struct ParserCache {
+    timeout_micros: u64,
+    typescript: Option<Parser>,
+    tsx: Option<Parser>,
+    javascript: Option<Parser>,
+}
+
+impl ParserCache {
+    fn new(timeout_micros: u64) -> Self {
+        Self {
+            timeout_micros,
+            typescript: None,
+            tsx: None,
+            javascript: None,
+        }
+    }
+
+    fn get_or_init(&mut self, flavor: ParserFlavor) -> Result<&mut Parser, ()> {
+        let (slot, language): (&mut Option<Parser>, Language) = match flavor {
+            ParserFlavor::TypeScript => (
+                &mut self.typescript,
+                tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
+            ),
+            ParserFlavor::Tsx => (&mut self.tsx, tree_sitter_typescript::LANGUAGE_TSX.into()),
+            ParserFlavor::JavaScript => (&mut self.javascript, tree_sitter_javascript::LANGUAGE.into()),
+        };
+        if slot.is_none() {
+            let mut parser = Parser::new();
+            parser.set_language(&language).map_err(|_| ())?;
+            #[allow(deprecated)]
+            parser.set_timeout_micros(self.timeout_micros);
+            *slot = Some(parser);
+        }
+        Ok(slot.as_mut().expect("parser slot was just initialized"))
+    }
+}
+
 fn analyze_file(
     root: &Path,
     file: &ScannedFile,
     options: AnalysisOptions,
+    parsers: &mut ParserCache,
+    read_buf: &mut Vec<u8>,
 ) -> Result<Option<FileAnalysis>, ()> {
-    let source_path = root.join(PathBuf::from(&file.relative_path));
+    let source_path = root.join(&file.relative_path);
     let canonical_path = source_path.canonicalize().map_err(|_| ())?;
     if !canonical_path.starts_with(root) {
         return Err(());
@@ -297,11 +475,25 @@ fn analyze_file(
     if metadata.file_type().is_symlink() || !metadata.is_file() {
         return Err(());
     }
-    if metadata.len() > options.scan.max_file_size_bytes {
+    let max_bytes = options.scan.max_file_size_bytes;
+    if metadata.len() > max_bytes {
         return Err(());
     }
 
-    let source = fs::read(&source_path).map_err(|_| ())?;
+    read_buf.clear();
+    let expected_cap = usize::try_from(metadata.len()).unwrap_or(0);
+    if read_buf.capacity() < expected_cap {
+        read_buf.reserve(expected_cap - read_buf.capacity());
+    }
+    let mut handle = File::open(&source_path).map_err(|_| ())?;
+    handle
+        .by_ref()
+        .take(max_bytes.saturating_add(1))
+        .read_to_end(read_buf)
+        .map_err(|_| ())?;
+    if read_buf.len() as u64 > max_bytes {
+        return Err(());
+    }
     // Recheck after reading so a path swapped during the read is never parsed or returned.
     let path_after_read = source_path.canonicalize().map_err(|_| ())?;
     if !path_after_read.starts_with(root)
@@ -313,15 +505,13 @@ fn analyze_file(
         return Err(());
     }
 
-    let language = language_for_file(&file.relative_path);
-    let Some(language) = language else {
+    let Some(flavor) = flavor_for_file(&file.relative_path) else {
         return Err(());
     };
-    let mut parser = Parser::new();
-    parser.set_language(&language).map_err(|_| ())?;
-    #[allow(deprecated)]
-    parser.set_timeout_micros(options.parse_timeout_micros);
-    let Some(tree) = parser.parse(&source, None) else {
+    let parser = parsers.get_or_init(flavor)?;
+    let Some(tree) = parser.parse(read_buf.as_slice(), None) else {
+        parser.reset();
+        shrink_read_buf(read_buf);
         return Ok(None);
     };
 
@@ -333,25 +523,39 @@ fn analyze_file(
     };
     collect_nodes(
         tree.root_node(),
-        &source,
+        read_buf.as_slice(),
         file,
         options.max_ast_nodes_per_file,
         &mut result,
     );
+    shrink_read_buf(read_buf);
     Ok(Some(result))
 }
 
-fn language_for_file(path: &str) -> Option<Language> {
-    match Path::new(path)
-        .extension()?
-        .to_str()?
-        .to_ascii_lowercase()
-        .as_str()
+fn shrink_read_buf(read_buf: &mut Vec<u8>) {
+    if read_buf.capacity() > RETAINED_READ_BUFFER_CAP {
+        read_buf.clear();
+        read_buf.shrink_to(RETAINED_READ_BUFFER_CAP);
+    }
+}
+
+fn flavor_for_file(path: &str) -> Option<ParserFlavor> {
+    let ext = Path::new(path).extension()?.to_str()?;
+    if ext.eq_ignore_ascii_case("tsx") {
+        Some(ParserFlavor::Tsx)
+    } else if ext.eq_ignore_ascii_case("ts")
+        || ext.eq_ignore_ascii_case("mts")
+        || ext.eq_ignore_ascii_case("cts")
     {
-        "tsx" => Some(tree_sitter_typescript::LANGUAGE_TSX.into()),
-        "ts" | "mts" | "cts" => Some(tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into()),
-        "js" | "jsx" | "mjs" | "cjs" => Some(tree_sitter_javascript::LANGUAGE.into()),
-        _ => None,
+        Some(ParserFlavor::TypeScript)
+    } else if ext.eq_ignore_ascii_case("js")
+        || ext.eq_ignore_ascii_case("jsx")
+        || ext.eq_ignore_ascii_case("mjs")
+        || ext.eq_ignore_ascii_case("cjs")
+    {
+        Some(ParserFlavor::JavaScript)
+    } else {
+        None
     }
 }
 
@@ -362,21 +566,20 @@ fn collect_nodes(
     node_limit: usize,
     result: &mut FileAnalysis,
 ) {
-    let mut pending = vec![root];
+    let mut cursor = root.walk();
     let mut visited = 0usize;
-    while let Some(node) = pending.pop() {
+    'walk: loop {
         visited += 1;
         if visited > node_limit {
             result.truncated = true;
             break;
         }
+        let node = cursor.node();
         let kind = node.kind();
-        if let Some(symbol) = symbol_for_node(node, source, file) {
+        if let Some(symbol) = symbol_for_node(node, kind, source, file) {
             result.symbols.push(symbol);
         }
-        if kind == "import_statement"
-            || (kind == "export_statement" && node.child_by_field_name("source").is_some())
-        {
+        if kind == "import_statement" || kind == "export_statement" {
             if let Some(source_node) = node.child_by_field_name("source") {
                 if let Some(import_source) = source_text(source_node, source) {
                     result.imports.push(ImportReference {
@@ -388,16 +591,24 @@ fn collect_nodes(
                 }
             }
         }
-        for child_index in (0..node.child_count()).rev() {
-            if let Some(child) = node.child(child_index) {
-                pending.push(child);
+        if cursor.goto_first_child() {
+            continue;
+        }
+        while !cursor.goto_next_sibling() {
+            if !cursor.goto_parent() {
+                break 'walk;
             }
         }
     }
 }
 
-fn symbol_for_node(node: Node<'_>, source: &[u8], file: &ScannedFile) -> Option<Symbol> {
-    let (name_node, kind) = match node.kind() {
+fn symbol_for_node(
+    node: Node<'_>,
+    kind: &str,
+    source: &[u8],
+    file: &ScannedFile,
+) -> Option<Symbol> {
+    let (name_node, symbol_kind) = match kind {
         "function_declaration" | "generator_function_declaration" => {
             (node.child_by_field_name("name")?, SymbolKind::Function)
         }
@@ -421,7 +632,7 @@ fn symbol_for_node(node: Node<'_>, source: &[u8], file: &ScannedFile) -> Option<
     let name = source_text(name_node, source)?;
     Some(Symbol {
         name,
-        kind,
+        kind: symbol_kind,
         relative_path: file.relative_path.clone(),
         start_line: node.start_position().row + 1,
         end_line: node.end_position().row + 1,
@@ -569,5 +780,41 @@ mod tests {
         assert_eq!(report.stats.files_analyzed, 0);
         assert_eq!(report.stats.files_skipped_by_limit, 2);
         assert!(report.stats.truncated);
+    }
+
+    #[test]
+    fn analyzes_parallel_batches_deterministically() {
+        let repository = tempfile::tempdir().expect("temporary repository should be created");
+        fs::create_dir_all(repository.path().join("src")).unwrap();
+        for index in 0..24 {
+            let next = (index + 1) % 24;
+            fs::write(
+                repository.path().join(format!("src/mod_{index:02}.ts")),
+                format!(
+                    "import {{ fn_{next:02} }} from './mod_{next:02}';\nexport function fn_{index:02}() {{ return fn_{next:02}(); }}\n"
+                ),
+            )
+            .unwrap();
+        }
+
+        let report = analyze_repository(
+            repository.path(),
+            AnalysisOptions::default(),
+            &AtomicBool::new(false),
+            |_| {},
+        )
+        .expect("parallel analysis should complete");
+
+        assert_eq!(report.stats.files_analyzed, 24);
+        assert_eq!(report.stats.symbols_found, 24);
+        assert_eq!(report.dependencies.stats.internal_dependencies, 24);
+        assert_eq!(report.dependencies.stats.circular_dependency_groups, 1);
+        let names = report
+            .symbols
+            .iter()
+            .map(|symbol| symbol.name.as_str())
+            .collect::<Vec<_>>();
+        let expected = (0..24).map(|i| format!("fn_{i:02}")).collect::<Vec<_>>();
+        assert_eq!(names, expected);
     }
 }

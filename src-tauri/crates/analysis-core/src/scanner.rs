@@ -2,7 +2,7 @@ use std::{
     error::Error,
     ffi::OsStr,
     fmt,
-    path::{Component, Path},
+    path::{Component, Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
     time::UNIX_EPOCH,
 };
@@ -145,8 +145,20 @@ pub fn scan_repository<F>(
     root: &Path,
     options: ScanOptions,
     cancellation: &AtomicBool,
-    mut on_progress: F,
+    on_progress: F,
 ) -> Result<ScanReport, ScanError>
+where
+    F: FnMut(ScanProgress),
+{
+    scan_repository_with_root(root, options, cancellation, on_progress).map(|(report, _)| report)
+}
+
+pub(crate) fn scan_repository_with_root<F>(
+    root: &Path,
+    options: ScanOptions,
+    cancellation: &AtomicBool,
+    mut on_progress: F,
+) -> Result<(ScanReport, PathBuf), ScanError>
 where
     F: FnMut(ScanProgress),
 {
@@ -308,7 +320,7 @@ where
         skipped_entries: skipped_count(&report.stats),
     });
 
-    Ok(report)
+    Ok((report, root))
 }
 
 fn should_descend(root: &Path, entry: &DirEntry) -> bool {
@@ -323,63 +335,107 @@ fn should_descend(root: &Path, entry: &DirEntry) -> bool {
 }
 
 fn is_excluded_directory(name: &OsStr) -> bool {
-    let name = name.to_string_lossy().to_ascii_lowercase();
-    EXCLUDED_DIRECTORY_NAMES.contains(&name.as_str())
+    let name = name.to_string_lossy();
+    EXCLUDED_DIRECTORY_NAMES
+        .iter()
+        .any(|excluded| name.eq_ignore_ascii_case(excluded))
 }
 
 fn is_sensitive_file(name: &OsStr) -> bool {
-    let name = name.to_string_lossy().to_ascii_lowercase();
-    if name.starts_with(".env") || EXACT_SENSITIVE_FILE_NAMES.contains(&name.as_str()) {
+    let name = name.to_string_lossy();
+    if starts_with_ignore_ascii_case(&name, ".env")
+        || EXACT_SENSITIVE_FILE_NAMES
+            .iter()
+            .any(|sensitive| name.eq_ignore_ascii_case(sensitive))
+    {
         return true;
     }
 
-    let extension = Path::new(&name).extension().and_then(OsStr::to_str);
-    if extension.is_some_and(|extension| SENSITIVE_EXTENSIONS.contains(&extension)) {
-        return true;
+    if let Some(extension) = Path::new(name.as_ref()).extension().and_then(OsStr::to_str) {
+        if SENSITIVE_EXTENSIONS
+            .iter()
+            .any(|sensitive| extension.eq_ignore_ascii_case(sensitive))
+        {
+            return true;
+        }
     }
 
-    name.ends_with(".secret") || name.ends_with(".secret.json")
+    ends_with_ignore_ascii_case(&name, ".secret")
+        || ends_with_ignore_ascii_case(&name, ".secret.json")
 }
 
 fn language_for_path(path: &Path) -> Option<SourceLanguage> {
-    let extension = path.extension()?.to_str()?.to_ascii_lowercase();
-    match extension.as_str() {
-        "ts" | "tsx" | "mts" | "cts" => Some(SourceLanguage::TypeScript),
-        "js" | "jsx" | "mjs" | "cjs" => Some(SourceLanguage::JavaScript),
-        _ => None,
+    let extension = path.extension()?.to_str()?;
+    if extension.eq_ignore_ascii_case("ts")
+        || extension.eq_ignore_ascii_case("tsx")
+        || extension.eq_ignore_ascii_case("mts")
+        || extension.eq_ignore_ascii_case("cts")
+    {
+        Some(SourceLanguage::TypeScript)
+    } else if extension.eq_ignore_ascii_case("js")
+        || extension.eq_ignore_ascii_case("jsx")
+        || extension.eq_ignore_ascii_case("mjs")
+        || extension.eq_ignore_ascii_case("cjs")
+    {
+        Some(SourceLanguage::JavaScript)
+    } else {
+        None
     }
 }
 
 fn is_generated_source(name: &OsStr) -> bool {
-    let name = name.to_string_lossy().to_ascii_lowercase();
-    name.ends_with(".min.js")
-        || name.ends_with(".min.jsx")
-        || name.ends_with(".min.mjs")
-        || name.ends_with(".min.cjs")
-        || name.ends_with(".generated.ts")
-        || name.ends_with(".generated.tsx")
-        || name.ends_with(".generated.js")
-        || name.ends_with(".generated.jsx")
-        || name.ends_with(".gen.ts")
-        || name.ends_with(".gen.tsx")
-        || name.ends_with(".gen.js")
-        || name.ends_with(".gen.jsx")
+    let name = name.to_string_lossy();
+    const SUFFIXES: &[&str] = &[
+        ".min.js",
+        ".min.jsx",
+        ".min.mjs",
+        ".min.cjs",
+        ".generated.ts",
+        ".generated.tsx",
+        ".generated.js",
+        ".generated.jsx",
+        ".gen.ts",
+        ".gen.tsx",
+        ".gen.js",
+        ".gen.jsx",
+    ];
+    SUFFIXES
+        .iter()
+        .any(|suffix| ends_with_ignore_ascii_case(&name, suffix))
+}
+
+#[inline]
+fn starts_with_ignore_ascii_case(value: &str, prefix: &str) -> bool {
+    value
+        .get(..prefix.len())
+        .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
+}
+
+#[inline]
+fn ends_with_ignore_ascii_case(value: &str, suffix: &str) -> bool {
+    value
+        .len()
+        .checked_sub(suffix.len())
+        .and_then(|start| value.get(start..))
+        .is_some_and(|tail| tail.eq_ignore_ascii_case(suffix))
 }
 
 fn relative_path(root: &Path, path: &Path) -> Option<String> {
     let relative = path.strip_prefix(root).ok()?;
-    let mut parts = Vec::new();
+    let mut normalized = String::new();
     for component in relative.components() {
         match component {
-            Component::Normal(part) => parts.push(part.to_str()?.to_owned()),
+            Component::Normal(part) => {
+                let part = part.to_str()?;
+                if !normalized.is_empty() {
+                    normalized.push('/');
+                }
+                normalized.push_str(part);
+            }
             _ => return None,
         }
     }
-    if parts.is_empty() {
-        None
-    } else {
-        Some(parts.join("/"))
-    }
+    (!normalized.is_empty()).then_some(normalized)
 }
 
 fn emit_progress<F>(stats: &ScanStats, callback: &mut F)

@@ -2,7 +2,7 @@ use std::{io, path::Path, time::Duration};
 
 use sqlx::{
     migrate::Migrator,
-    sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions},
+    sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous},
     SqlitePool,
 };
 
@@ -21,6 +21,10 @@ pub async fn connect(database_path: &Path) -> io::Result<SqlitePool> {
         .create_if_missing(true)
         .foreign_keys(true)
         .journal_mode(SqliteJournalMode::Wal)
+        .synchronous(SqliteSynchronous::Normal)
+        .pragma("temp_store", "MEMORY")
+        .pragma("cache_size", "-16000")
+        .pragma("mmap_size", "67108864")
         .busy_timeout(Duration::from_secs(5));
 
     let pool = SqlitePoolOptions::new()

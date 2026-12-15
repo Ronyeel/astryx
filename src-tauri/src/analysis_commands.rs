@@ -1,13 +1,15 @@
-use std::{
-    io::Read,
-    path::{Component, Path, PathBuf},
-    sync::Arc,
-};
+use std::path::PathBuf;
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
 
-use crate::{analysis_store, errors::CommandError, project_store, AppState};
+use crate::{
+    analysis_store,
+    errors::CommandError,
+    highlighter,
+    path_guard::{read_project_file_limited, safe_relative_path, ProjectReadError},
+    project_store, AppState,
+};
 
 const SAMPLE_FILE_LIMIT: usize = 40;
 const SAMPLE_SYMBOL_LIMIT: usize = 100;
@@ -15,13 +17,16 @@ const SAMPLE_IMPORT_LIMIT: usize = 50;
 const SAMPLE_EDGE_LIMIT: usize = 100;
 const SAMPLE_CYCLE_LIMIT: usize = 20;
 const INSPECTOR_SOURCE_LIMIT: u64 = 512 * 1024;
+const DEFAULT_SOURCE_LINE_LIMIT: usize = 180;
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AnalysisSource {
     pub relative_path: String,
-    pub content: String,
     pub line_count: usize,
+    pub start_line: usize,
+    pub has_more: bool,
+    pub lines: Vec<highlighter::HighlightedLine>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -121,8 +126,7 @@ pub async fn analyze_project(
     project_id: String,
 ) -> Result<AnalysisSummary, CommandError> {
     let project = project_store::open(&state.database, project_id.clone()).await?;
-    let cancellation = state.analysis_control.start(project_id.clone())?;
-    let analysis_control = Arc::clone(&state.analysis_control);
+    let (cancellation, _active_guard) = state.analysis_control.start(project_id.clone())?;
     let project_id_for_work = project_id.clone();
     let project_root = PathBuf::from(project.canonical_path);
 
@@ -146,11 +150,11 @@ pub async fn analyze_project(
         )
     });
 
-    let task_result = task.await;
-    analysis_control.finish(&project_id);
-    let report = task_result
+    let report = task
+        .await
         .map_err(CommandError::analysis_failed)?
         .map_err(CommandError::analysis_failed)?;
+    drop(_active_guard);
 
     let saved = analysis_store::save(
         &state.database,
@@ -205,7 +209,7 @@ pub async fn get_analysis_graph(
     focus_depth: Option<usize>,
 ) -> Result<analysis_store::AnalysisGraphSnapshot, CommandError> {
     if let Some(folder_path) = folder_path.as_deref() {
-        safe_source_path(folder_path)?;
+        safe_relative_path(folder_path).map_err(|_| CommandError::source_not_available())?;
     }
     analysis_store::graph(
         &state.database,
@@ -250,8 +254,10 @@ pub async fn get_analysis_source(
     project_id: String,
     analysis_id: String,
     relative_path: String,
+    start_line: Option<usize>,
+    line_limit: Option<usize>,
 ) -> Result<AnalysisSource, CommandError> {
-    let path = safe_source_path(&relative_path)?;
+    safe_relative_path(&relative_path).map_err(|_| CommandError::source_not_available())?;
 
     let scanned = sqlx::query_scalar::<_, i64>(
         "SELECT EXISTS(
@@ -271,74 +277,32 @@ pub async fn get_analysis_source(
     }
 
     let project = project_store::get_validated(&state.database, &project_id).await?;
-    let root = PathBuf::from(project.canonical_path);
-    let requested = root.join(path);
-    let canonical = requested
-        .canonicalize()
-        .map_err(|_| CommandError::source_not_available())?;
-    if !canonical.starts_with(&root) || !canonical.is_file() {
-        return Err(CommandError::source_not_available());
-    }
-
-    let content = tauri::async_runtime::spawn_blocking(move || {
-        let file =
-            std::fs::File::open(canonical).map_err(|_| CommandError::source_not_available())?;
-        if file
-            .metadata()
-            .map_err(|_| CommandError::source_not_available())?
-            .len()
-            > INSPECTOR_SOURCE_LIMIT
-        {
-            return Err(CommandError::source_too_large());
-        }
-
-        let mut content = String::new();
-        file.take(INSPECTOR_SOURCE_LIMIT + 1)
-            .read_to_string(&mut content)
-            .map_err(|_| CommandError::source_read_failed())?;
-        if content.len() as u64 > INSPECTOR_SOURCE_LIMIT {
-            return Err(CommandError::source_too_large());
-        }
-        Ok(content)
+    let root = project.canonical_path;
+    let path_for_read = relative_path.clone();
+    let start_line = start_line.unwrap_or(1).max(1);
+    let line_limit = line_limit.unwrap_or(DEFAULT_SOURCE_LINE_LIMIT).clamp(1, 2_000);
+    let window = tauri::async_runtime::spawn_blocking(move || {
+        let (content, _) =
+            read_project_file_limited(&root, &path_for_read, INSPECTOR_SOURCE_LIMIT, true)
+                .map_err(|err| match err {
+                    ProjectReadError::InvalidPath | ProjectReadError::Unavailable => {
+                        CommandError::source_not_available()
+                    }
+                    ProjectReadError::TooLarge => CommandError::source_too_large(),
+                    ProjectReadError::InvalidUtf8 => CommandError::source_read_failed(),
+                })?;
+        Ok(highlighter::highlight_window(&content, start_line, line_limit))
     })
     .await
     .map_err(|_| CommandError::source_read_failed())??;
-    let line_count = content
-        .lines()
-        .count()
-        .max(usize::from(!content.is_empty()));
 
     Ok(AnalysisSource {
         relative_path,
-        content,
-        line_count,
+        line_count: window.total_lines,
+        start_line: window.start_line,
+        has_more: window.has_more,
+        lines: window.lines,
     })
-}
-
-fn safe_source_path(relative_path: &str) -> Result<&Path, CommandError> {
-    let path = Path::new(relative_path);
-    if relative_path.is_empty()
-        || path
-            .components()
-            .any(|component| !matches!(component, Component::Normal(_)))
-    {
-        return Err(CommandError::source_not_available());
-    }
-    Ok(path)
-}
-
-#[cfg(test)]
-mod source_path_tests {
-    use super::safe_source_path;
-
-    #[test]
-    fn source_path_accepts_only_nonempty_relative_paths_without_parent_components() {
-        assert!(safe_source_path("src/lib.ts").is_ok());
-        assert!(safe_source_path("").is_err());
-        assert!(safe_source_path("../outside.ts").is_err());
-        assert!(safe_source_path("src/../../outside.ts").is_err());
-        assert!(safe_source_path("/etc/passwd").is_err());
-    }
 }
 
 fn summary_from_snapshot(snapshot: analysis_store::AnalysisSnapshot) -> AnalysisSummary {

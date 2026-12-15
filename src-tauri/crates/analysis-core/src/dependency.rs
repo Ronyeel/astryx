@@ -2,7 +2,7 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    path::{Component, Path, PathBuf},
+    path::{Component, Path},
 };
 
 use crate::{
@@ -12,6 +12,8 @@ use crate::{
 
 const MAX_IMPORT_RECORDS: usize = 50_000;
 const MAX_CYCLE_RECORDS: usize = 1_000;
+const TS_EXTENSIONS: [&str; 8] = ["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs"];
+const JS_EXTENSIONS: [&str; 8] = ["js", "jsx", "mjs", "cjs", "ts", "tsx", "mts", "cts"];
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct DependencyStats {
@@ -76,11 +78,10 @@ pub fn analyze_dependencies(
     imports: &[ImportReference],
     imports_truncated: bool,
 ) -> DependencyReport {
-    let mut known_paths = files
+    let known_paths = files
         .iter()
         .map(|file| file.relative_path.as_str())
-        .collect::<Vec<_>>();
-    known_paths.sort_unstable();
+        .collect::<HashSet<_>>();
     let file_languages = files
         .iter()
         .map(|file| (file.relative_path.as_str(), file.language))
@@ -88,16 +89,20 @@ pub fn analyze_dependencies(
     let mut report = DependencyReport::default();
     report.stats.imports_processed = imports.len();
     report.stats.truncated = imports_truncated;
+    report.imports.reserve(imports.len().min(MAX_IMPORT_RECORDS));
 
-    // Borrow the already-owned paths while building the temporary graph.
-    // This avoids duplicating every path in multiple tree nodes during analysis.
-    let mut graph = HashMap::<&str, HashSet<&str>>::new();
+    let mut base_buf = String::with_capacity(128);
+    let mut candidate_buf = String::with_capacity(128);
+    let mut internal_links = Vec::<(&str, &str)>::new();
+
     for reference in imports {
         if !reference.source.starts_with('.') {
             report.stats.external_imports += 1;
-            report
-                .imports
-                .push(analyzed_import(reference, ImportResolution::External, None));
+            if report.imports.len() < MAX_IMPORT_RECORDS {
+                report
+                    .imports
+                    .push(analyzed_import(reference, ImportResolution::External, None));
+            }
             continue;
         }
 
@@ -110,37 +115,40 @@ pub fn analyze_dependencies(
             &reference.source,
             importer_language,
             &known_paths,
+            &mut base_buf,
+            &mut candidate_buf,
         ) else {
             report.stats.unresolved_local_imports += 1;
-            report.imports.push(analyzed_import(
-                reference,
-                ImportResolution::Unresolved,
-                None,
-            ));
+            if report.imports.len() < MAX_IMPORT_RECORDS {
+                report.imports.push(analyzed_import(
+                    reference,
+                    ImportResolution::Unresolved,
+                    None,
+                ));
+            }
             continue;
         };
         report.stats.internal_dependencies += 1;
-        graph
-            .entry(reference.relative_path.as_str())
-            .or_default()
-            .insert(target);
-        report.edges.push(DependencyEdge {
-            from_path: reference.relative_path.clone(),
-            to_path: target.to_owned(),
-            source: reference.source.clone(),
-            line: reference.line,
-        });
-        report.imports.push(analyzed_import(
-            reference,
-            ImportResolution::Internal,
-            Some(target.to_owned()),
-        ));
+        internal_links.push((reference.relative_path.as_str(), target));
+        if report.edges.len() < MAX_IMPORT_RECORDS {
+            report.edges.push(DependencyEdge {
+                from_path: reference.relative_path.clone(),
+                to_path: target.to_owned(),
+                source: reference.source.clone(),
+                line: reference.line,
+            });
+        }
+        if report.imports.len() < MAX_IMPORT_RECORDS {
+            report.imports.push(analyzed_import(
+                reference,
+                ImportResolution::Internal,
+                Some(target.to_owned()),
+            ));
+        }
     }
 
-    report.circular_groups = find_cycles(&graph);
+    report.circular_groups = find_cycles(&internal_links);
     report.stats.circular_dependency_groups = report.circular_groups.len();
-    report.imports.truncate(MAX_IMPORT_RECORDS);
-    report.edges.truncate(MAX_IMPORT_RECORDS);
     if report.stats.circular_dependency_groups > MAX_CYCLE_RECORDS {
         report.stats.truncated = true;
         report.circular_groups.truncate(MAX_CYCLE_RECORDS);
@@ -167,78 +175,109 @@ fn resolve_relative<'a>(
     importer: &str,
     source: &str,
     importer_language: SourceLanguage,
-    known_paths: &'a [&'a str],
+    known_paths: &HashSet<&'a str>,
+    base_buf: &mut String,
+    candidate_buf: &mut String,
 ) -> Option<&'a str> {
     let importer_parent = Path::new(importer).parent()?;
-    let joined = importer_parent.join(source);
-    let normalized = normalize_relative(&joined)?;
+    if !normalize_joined(importer_parent, Path::new(source), base_buf) {
+        return None;
+    }
 
-    let mut candidates = Vec::new();
     let extensions = match importer_language {
-        SourceLanguage::TypeScript => ["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs"],
-        SourceLanguage::JavaScript => ["js", "jsx", "mjs", "cjs", "ts", "tsx", "mts", "cts"],
+        SourceLanguage::TypeScript => &TS_EXTENSIONS,
+        SourceLanguage::JavaScript => &JS_EXTENSIONS,
     };
-    let extension = Path::new(&normalized)
+
+    if let Some(extension) = Path::new(base_buf.as_str())
         .extension()
-        .and_then(|value| value.to_str());
-    if let Some(extension) = extension {
-        if let Some(stem) = Path::new(&normalized)
-            .file_stem()
-            .and_then(|value| value.to_str())
+        .and_then(|value| value.to_str())
+    {
+        if importer_language == SourceLanguage::TypeScript
+            && (extension.eq_ignore_ascii_case("js")
+                || extension.eq_ignore_ascii_case("jsx")
+                || extension.eq_ignore_ascii_case("mjs")
+                || extension.eq_ignore_ascii_case("cjs"))
         {
-            let parent = Path::new(&normalized)
-                .parent()
-                .unwrap_or_else(|| Path::new(""));
-            if importer_language == SourceLanguage::TypeScript
-                && matches!(
-                    extension.to_ascii_lowercase().as_str(),
-                    "js" | "jsx" | "mjs" | "cjs"
-                )
-            {
+            if let Some(prefix_len) = base_buf.len().checked_sub(extension.len()) {
+                let prefix = &base_buf[..prefix_len];
                 for typescript_extension in ["ts", "tsx", "mts", "cts"] {
-                    candidates.push(parent.join(format!("{stem}.{typescript_extension}")));
+                    candidate_buf.clear();
+                    candidate_buf.push_str(prefix);
+                    candidate_buf.push_str(typescript_extension);
+                    if let Some(&matched) = known_paths.get(candidate_buf.as_str()) {
+                        return Some(matched);
+                    }
                 }
             }
         }
-        candidates.push(PathBuf::from(&normalized));
-    } else {
-        for extension in extensions {
-            candidates.push(PathBuf::from(format!("{normalized}.{extension}")));
-        }
-        for extension in extensions {
-            candidates.push(PathBuf::from(&normalized).join(format!("index.{extension}")));
+        return known_paths.get(base_buf.as_str()).copied();
+    }
+
+    for extension in extensions {
+        candidate_buf.clear();
+        candidate_buf.push_str(base_buf);
+        candidate_buf.push('.');
+        candidate_buf.push_str(extension);
+        if let Some(&matched) = known_paths.get(candidate_buf.as_str()) {
+            return Some(matched);
         }
     }
 
-    for candidate in candidates {
-        let Some(candidate) = normalize_relative(&candidate) else {
-            continue;
-        };
-        if let Ok(index) = known_paths.binary_search_by(|known| known.cmp(&candidate.as_str())) {
-            return known_paths.get(index).copied();
+    for extension in extensions {
+        candidate_buf.clear();
+        candidate_buf.push_str(base_buf);
+        candidate_buf.push_str("/index.");
+        candidate_buf.push_str(extension);
+        if let Some(&matched) = known_paths.get(candidate_buf.as_str()) {
+            return Some(matched);
         }
     }
+
     None
 }
 
-fn normalize_relative(path: &Path) -> Option<String> {
-    let mut parts = Vec::<String>::new();
-    for component in path.components() {
-        match component {
-            Component::Normal(part) => parts.push(part.to_str()?.to_owned()),
-            Component::CurDir => {}
-            Component::ParentDir => {
-                parts.pop()?;
+fn normalize_joined(base: &Path, suffix: &Path, out: &mut String) -> bool {
+    out.clear();
+    for path in [base, suffix] {
+        for component in path.components() {
+            match component {
+                Component::Normal(part) => {
+                    let Some(part) = part.to_str() else {
+                        return false;
+                    };
+                    if !out.is_empty() {
+                        out.push('/');
+                    }
+                    out.push_str(part);
+                }
+                Component::CurDir => {}
+                Component::ParentDir => {
+                    if out.is_empty() {
+                        return false;
+                    }
+                    match out.rfind('/') {
+                        Some(slash) => out.truncate(slash),
+                        None => out.clear(),
+                    }
+                }
+                Component::RootDir | Component::Prefix(_) => return false,
             }
-            Component::RootDir | Component::Prefix(_) => return None,
         }
     }
-    (!parts.is_empty()).then(|| parts.join("/"))
+    !out.is_empty()
 }
 
-fn find_cycles(graph: &HashMap<&str, HashSet<&str>>) -> Vec<CircularDependency> {
-    let mut nodes = graph.keys().copied().collect::<Vec<_>>();
-    nodes.extend(graph.values().flat_map(|targets| targets.iter().copied()));
+fn find_cycles(links: &[(&str, &str)]) -> Vec<CircularDependency> {
+    if links.is_empty() {
+        return Vec::new();
+    }
+
+    let mut nodes = Vec::with_capacity(links.len() * 2);
+    for &(from, to) in links {
+        nodes.push(from);
+        nodes.push(to);
+    }
     nodes.sort_unstable();
     nodes.dedup();
     let indices = nodes
@@ -246,19 +285,16 @@ fn find_cycles(graph: &HashMap<&str, HashSet<&str>>) -> Vec<CircularDependency> 
         .enumerate()
         .map(|(index, path)| (*path, index))
         .collect::<HashMap<_, _>>();
-    let adjacency = nodes
-        .iter()
-        .map(|path| {
-            let mut neighbors = graph
-                .get(path)
-                .into_iter()
-                .flat_map(|targets| targets.iter())
-                .filter_map(|target| indices.get(target).copied())
-                .collect::<Vec<_>>();
-            neighbors.sort_unstable();
-            neighbors
-        })
-        .collect::<Vec<_>>();
+    let mut adjacency = vec![Vec::<usize>::new(); nodes.len()];
+    for &(from, to) in links {
+        if let (Some(&from_idx), Some(&to_idx)) = (indices.get(from), indices.get(to)) {
+            adjacency[from_idx].push(to_idx);
+        }
+    }
+    for neighbors in &mut adjacency {
+        neighbors.sort_unstable();
+        neighbors.dedup();
+    }
 
     let mut visited = vec![false; nodes.len()];
     let mut order = Vec::with_capacity(nodes.len());

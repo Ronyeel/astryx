@@ -1,10 +1,12 @@
+use std::collections::HashMap;
+
 use serde::Serialize;
 use sqlx::{sqlite::Sqlite, FromRow, QueryBuilder, SqlitePool};
 use uuid::Uuid;
 
 use crate::errors::CommandError;
 
-const BATCH_SIZE: usize = 100;
+const BATCH_SIZE: usize = 500;
 const HISTORY_LIMIT: i64 = 20;
 
 #[derive(Clone, Debug, FromRow, Serialize)]
@@ -179,16 +181,32 @@ pub async fn save(
     .await
     .map_err(|error| CommandError::database("save_analysis", error))?;
 
+    let mut degrees = HashMap::<&str, (i64, i64)>::new();
+    for import in &report.dependencies.imports {
+        if import.resolution == analysis_core::dependency::ImportResolution::Internal {
+            if let Some(target_path) = import.target_path.as_deref() {
+                degrees.entry(import.relative_path.as_str()).or_default().1 += 1;
+                degrees.entry(target_path).or_default().0 += 1;
+            }
+        }
+    }
+
     for batch in report.files.chunks(BATCH_SIZE) {
         let mut query = QueryBuilder::<Sqlite>::new(
-            "INSERT INTO analysis_files (analysis_id, relative_path, language, size_bytes, parse_eligible) ",
+            "INSERT INTO analysis_files (analysis_id, relative_path, language, size_bytes, parse_eligible, in_degree, out_degree) ",
         );
         query.push_values(batch, |mut row, file| {
+            let (in_degree, out_degree) = degrees
+                .get(file.relative_path.as_str())
+                .copied()
+                .unwrap_or((0, 0));
             row.push_bind(&id)
                 .push_bind(&file.relative_path)
                 .push_bind(file.language.as_str())
                 .push_bind(to_i64(file.size_bytes))
-                .push_bind(file.parse_eligible);
+                .push_bind(file.parse_eligible)
+                .push_bind(in_degree)
+                .push_bind(out_degree);
         });
         query
             .build()
@@ -247,13 +265,14 @@ pub async fn save(
         .await
         .map_err(|error| CommandError::database("save_analysis_cycles", error))?;
 
-        for batch in group.files.chunks(BATCH_SIZE) {
+        for (batch_index, batch) in group.files.chunks(BATCH_SIZE).enumerate() {
+            let base_position = batch_index.saturating_mul(BATCH_SIZE);
             let mut query = QueryBuilder::<Sqlite>::new(
                 "INSERT INTO analysis_cycle_members (cycle_id, position, relative_path) ",
             );
-            query.push_values(batch.iter().enumerate(), |mut row, (position, path)| {
+            query.push_values(batch.iter().enumerate(), |mut row, (offset, path)| {
                 row.push_bind(cycle_id)
-                    .push_bind(to_i64(position))
+                    .push_bind(to_i64(base_position.saturating_add(offset)))
                     .push_bind(path);
             });
             query
@@ -365,7 +384,12 @@ pub async fn load(
 
     let mut circular_groups = Vec::<Vec<String>>::new();
     for member in cycle_members {
-        let group_index = usize::try_from(member.group_index).unwrap_or(usize::MAX);
+        let Ok(group_index) = usize::try_from(member.group_index) else {
+            continue;
+        };
+        if group_index >= 20 {
+            continue;
+        }
         while circular_groups.len() <= group_index {
             circular_groups.push(Vec::new());
         }
@@ -408,7 +432,8 @@ pub async fn graph(
         if let Some(folder_path) = folder_path {
             total_nodes = sqlx::query_scalar(
                 "SELECT COUNT(*) FROM analysis_files
-                 WHERE analysis_id = ? AND substr(relative_path, 1, length(?) + 1) = ? || '/'",
+                 WHERE analysis_id = ?
+                   AND relative_path >= (? || '/') AND relative_path < (? || '0')",
             )
             .bind(analysis_id)
             .bind(folder_path)
@@ -419,8 +444,8 @@ pub async fn graph(
             total_edges = sqlx::query_scalar(
                 "SELECT COUNT(*) FROM analysis_imports
                  WHERE analysis_id = ? AND resolution = 'internal'
-                   AND substr(relative_path, 1, length(?) + 1) = ? || '/'
-                   AND substr(target_path, 1, length(?) + 1) = ? || '/'",
+                   AND relative_path >= (? || '/') AND relative_path < (? || '0')
+                   AND target_path >= (? || '/') AND target_path < (? || '0')",
             )
             .bind(analysis_id)
             .bind(folder_path)
@@ -450,61 +475,36 @@ pub async fn graph(
                       OR relation.target_path = neighborhood.relative_path)
                 WHERE ? = 0 OR neighborhood.depth < ?
                 LIMIT 2000
+             ),
+             ranked_neighborhood AS (
+                SELECT relative_path, MIN(depth) AS min_depth
+                FROM neighborhood
+                GROUP BY relative_path
              )
              SELECT file.relative_path, file.language, file.size_bytes,
-                COALESCE(incoming.degree, 0) AS in_degree,
-                COALESCE(outgoing.degree, 0) AS out_degree
-             FROM analysis_files AS file
-             LEFT JOIN (
-                SELECT target_path, COUNT(*) AS degree FROM analysis_imports
-                WHERE analysis_id = ? AND resolution = 'internal' GROUP BY target_path
-             ) AS incoming ON incoming.target_path = file.relative_path
-             LEFT JOIN (
-                SELECT relative_path, COUNT(*) AS degree FROM analysis_imports
-                WHERE analysis_id = ? AND resolution = 'internal' GROUP BY relative_path
-             ) AS outgoing ON outgoing.relative_path = file.relative_path
-             WHERE file.analysis_id = ?
-               AND file.relative_path IN (SELECT relative_path FROM neighborhood)
+                file.in_degree, file.out_degree
+             FROM ranked_neighborhood AS nb
+             JOIN analysis_files AS file
+               ON file.analysis_id = ? AND file.relative_path = nb.relative_path
              ORDER BY (file.relative_path = ?) DESC,
-                (SELECT MIN(depth) FROM neighborhood
-                 WHERE neighborhood.relative_path = file.relative_path) ASC,
-                (COALESCE(incoming.degree, 0) + COALESCE(outgoing.degree, 0)) DESC,
+                nb.min_depth ASC,
+                (file.in_degree + file.out_degree) DESC,
                 file.relative_path ASC LIMIT ?"
         }
         (None, Some(_)) => {
-            "SELECT file.relative_path, file.language, file.size_bytes,
-                COALESCE(incoming.degree, 0) AS in_degree,
-                COALESCE(outgoing.degree, 0) AS out_degree
-             FROM analysis_files AS file
-             LEFT JOIN (
-                SELECT target_path, COUNT(*) AS degree FROM analysis_imports
-                WHERE analysis_id = ? AND resolution = 'internal' GROUP BY target_path
-             ) AS incoming ON incoming.target_path = file.relative_path
-             LEFT JOIN (
-                SELECT relative_path, COUNT(*) AS degree FROM analysis_imports
-                WHERE analysis_id = ? AND resolution = 'internal' GROUP BY relative_path
-             ) AS outgoing ON outgoing.relative_path = file.relative_path
-             WHERE file.analysis_id = ?
-               AND substr(file.relative_path, 1, length(?) + 1) = ? || '/'
-             ORDER BY (COALESCE(incoming.degree, 0) + COALESCE(outgoing.degree, 0)) DESC,
-                file.relative_path ASC LIMIT ?"
+            "SELECT relative_path, language, size_bytes, in_degree, out_degree
+             FROM analysis_files
+             WHERE analysis_id = ?
+               AND relative_path >= (? || '/') AND relative_path < (? || '0')
+             ORDER BY (in_degree + out_degree) DESC,
+                relative_path ASC LIMIT ?"
         }
         (None, None) => {
-            "SELECT file.relative_path, file.language, file.size_bytes,
-                COALESCE(incoming.degree, 0) AS in_degree,
-                COALESCE(outgoing.degree, 0) AS out_degree
-             FROM analysis_files AS file
-             LEFT JOIN (
-                SELECT target_path, COUNT(*) AS degree FROM analysis_imports
-                WHERE analysis_id = ? AND resolution = 'internal' GROUP BY target_path
-             ) AS incoming ON incoming.target_path = file.relative_path
-             LEFT JOIN (
-                SELECT relative_path, COUNT(*) AS degree FROM analysis_imports
-                WHERE analysis_id = ? AND resolution = 'internal' GROUP BY relative_path
-             ) AS outgoing ON outgoing.relative_path = file.relative_path
-             WHERE file.analysis_id = ?
-             ORDER BY (COALESCE(incoming.degree, 0) + COALESCE(outgoing.degree, 0)) DESC,
-                file.relative_path ASC LIMIT ?"
+            "SELECT relative_path, language, size_bytes, in_degree, out_degree
+             FROM analysis_files
+             WHERE analysis_id = ?
+             ORDER BY (in_degree + out_degree) DESC,
+                relative_path ASC LIMIT ?"
         }
     };
     let mut nodes_query = sqlx::query_as::<_, AnalysisGraphNode>(nodes_query);
@@ -515,15 +515,10 @@ pub async fn graph(
             .bind(depth)
             .bind(depth)
             .bind(analysis_id)
-            .bind(analysis_id)
-            .bind(analysis_id)
             .bind(focus_path)
             .bind(limit);
     } else {
-        nodes_query = nodes_query
-            .bind(analysis_id)
-            .bind(analysis_id)
-            .bind(analysis_id);
+        nodes_query = nodes_query.bind(analysis_id);
         if let Some(folder_path) = folder_path {
             nodes_query = nodes_query.bind(folder_path).bind(folder_path);
         }
@@ -599,6 +594,73 @@ pub async fn graph(
     }))
 }
 
+pub async fn top_symbols_for_files(
+    pool: &SqlitePool,
+    analysis_id: &str,
+    paths: &[&str],
+    limit: usize,
+) -> Result<Vec<AnalysisSymbolItem>, CommandError> {
+    if paths.is_empty() || limit == 0 {
+        return Ok(Vec::new());
+    }
+    let mut query = QueryBuilder::<Sqlite>::new(
+        "SELECT name, kind, relative_path, start_line, end_line, exported
+         FROM analysis_symbols
+         WHERE analysis_id = ",
+    );
+    query.push_bind(analysis_id).push(" AND relative_path IN (");
+    let mut separated = query.separated(", ");
+    for path in paths {
+        separated.push_bind(*path);
+    }
+    separated.push_unseparated(
+        ") ORDER BY exported DESC, relative_path ASC, start_line ASC LIMIT ",
+    );
+    query.push_bind(to_i64(limit));
+    query
+        .build_query_as::<AnalysisSymbolItem>()
+        .fetch_all(pool)
+        .await
+        .map_err(|error| CommandError::database("top_symbols_for_files", error))
+}
+
+pub async fn top_cycles(
+    pool: &SqlitePool,
+    analysis_id: &str,
+    limit: usize,
+) -> Result<Vec<Vec<String>>, CommandError> {
+    if limit == 0 {
+        return Ok(Vec::new());
+    }
+    let rows = sqlx::query_as::<_, CycleMemberRow>(
+        "SELECT cycle.group_index, member.relative_path
+         FROM analysis_cycles AS cycle
+         JOIN analysis_cycle_members AS member ON member.cycle_id = cycle.id
+         WHERE cycle.analysis_id = ? AND cycle.group_index < ?
+         ORDER BY cycle.group_index, member.position",
+    )
+    .bind(analysis_id)
+    .bind(to_i64(limit))
+    .fetch_all(pool)
+    .await
+    .map_err(|error| CommandError::database("top_cycles", error))?;
+
+    let mut groups = Vec::<Vec<String>>::new();
+    for row in rows {
+        let Ok(group_index) = usize::try_from(row.group_index) else {
+            continue;
+        };
+        if group_index >= limit {
+            continue;
+        }
+        while groups.len() <= group_index {
+            groups.push(Vec::new());
+        }
+        groups[group_index].push(row.relative_path);
+    }
+    Ok(groups)
+}
+
 pub async fn search_files(
     pool: &SqlitePool,
     project_id: &str,
@@ -609,13 +671,14 @@ pub async fn search_files(
     if query.is_empty() {
         return Ok(Vec::new());
     }
-    let pattern = format!("%{query}%");
+    let escaped = escape_like_pattern(query);
+    let pattern = format!("%{escaped}%");
     sqlx::query_as::<_, AnalysisFileItem>(
         "SELECT file.relative_path, file.language, file.size_bytes, file.parse_eligible
          FROM analysis_files AS file
          INNER JOIN analyses AS analysis ON analysis.id = file.analysis_id
          WHERE analysis.project_id = ? AND file.analysis_id = ?
-            AND file.relative_path LIKE ? COLLATE NOCASE
+            AND file.relative_path LIKE ? ESCAPE '\\' COLLATE NOCASE
          ORDER BY file.relative_path LIMIT 20",
     )
     .bind(project_id)
@@ -624,6 +687,17 @@ pub async fn search_files(
     .fetch_all(pool)
     .await
     .map_err(|error| CommandError::database("search_analysis_files", error))
+}
+
+fn escape_like_pattern(value: &str) -> String {
+    let mut escaped = String::with_capacity(value.len());
+    for ch in value.chars() {
+        if matches!(ch, '\\' | '%' | '_') {
+            escaped.push('\\');
+        }
+        escaped.push(ch);
+    }
+    escaped
 }
 
 pub async fn list_files(
@@ -823,5 +897,73 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(count, 0);
+    }
+
+    #[tokio::test]
+    async fn saves_large_cycle_groups_across_batches_and_escapes_search_wildcards() {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .expect("in-memory database should open");
+        database::migrate(&pool)
+            .await
+            .expect("all migrations should run");
+        sqlx::query(
+            "INSERT INTO projects (id, root_path, canonical_path, display_name) VALUES (?, ?, ?, ?)",
+        )
+        .bind("project-1")
+        .bind("/tmp/repo")
+        .bind("/tmp/repo")
+        .bind("repo")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let cycle_files = (0..520)
+            .map(|idx| format!("src/mod_{idx:03}.ts"))
+            .collect::<Vec<_>>();
+        let mut report = analysis_core::analyzer::AnalysisReport {
+            files: vec![
+                analysis_core::scanner::ScannedFile {
+                    relative_path: "src/a_b.ts".to_owned(),
+                    language: analysis_core::scanner::SourceLanguage::TypeScript,
+                    size_bytes: 10,
+                    modified_at_unix_ms: None,
+                    parse_eligible: true,
+                },
+                analysis_core::scanner::ScannedFile {
+                    relative_path: "src/axb.ts".to_owned(),
+                    language: analysis_core::scanner::SourceLanguage::TypeScript,
+                    size_bytes: 10,
+                    modified_at_unix_ms: None,
+                    parse_eligible: true,
+                },
+            ],
+            ..Default::default()
+        };
+        report.dependencies.circular_groups = vec![
+            analysis_core::dependency::CircularDependency {
+                files: cycle_files.clone(),
+            },
+        ];
+        report.dependencies.stats.circular_dependency_groups = 1;
+
+        let saved = save(&pool, "project-1", "0.1.0", &report)
+            .await
+            .expect("large cycle group should save across multiple batches");
+        let loaded = load(&pool, "project-1", &saved.id)
+            .await
+            .expect("analysis should load")
+            .expect("analysis should exist");
+        assert_eq!(loaded.circular_groups.len(), 1);
+        assert_eq!(loaded.circular_groups[0].len(), 520);
+        assert_eq!(loaded.circular_groups[0][519], "src/mod_519.ts");
+
+        let underscore_matches = search_files(&pool, "project-1", &saved.id, "a_b")
+            .await
+            .expect("escaped wildcard search should succeed");
+        assert_eq!(underscore_matches.len(), 1);
+        assert_eq!(underscore_matches[0].relative_path, "src/a_b.ts");
     }
 }

@@ -12,7 +12,13 @@
       "identifier": "opener:allow-open-url",
       "allow": [
         {
-          "url": "https://mxcxetcfpbhqzgruvtvh.supabase.co/**"
+          "url": "https://*.supabase.co/**"
+        },
+        {
+          "url": "http://127.0.0.1:54321/**"
+        },
+        {
+          "url": "http://localhost:54321/**"
         }
       ]
     }

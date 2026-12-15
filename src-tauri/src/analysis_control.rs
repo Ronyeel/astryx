@@ -15,8 +15,22 @@ struct ActiveAnalysis {
     cancellation: Arc<AtomicBool>,
 }
 
+pub(crate) struct ActiveAnalysisGuard {
+    control: Arc<AnalysisControl>,
+    project_id: String,
+}
+
+impl Drop for ActiveAnalysisGuard {
+    fn drop(&mut self) {
+        self.control.finish(&self.project_id);
+    }
+}
+
 impl AnalysisControl {
-    pub fn start(&self, project_id: String) -> Result<Arc<AtomicBool>, CommandError> {
+    pub fn start(
+        self: &Arc<Self>,
+        project_id: String,
+    ) -> Result<(Arc<AtomicBool>, ActiveAnalysisGuard), CommandError> {
         let mut active = self
             .active
             .lock()
@@ -27,10 +41,16 @@ impl AnalysisControl {
 
         let cancellation = Arc::new(AtomicBool::new(false));
         *active = Some(ActiveAnalysis {
-            project_id,
+            project_id: project_id.clone(),
             cancellation: Arc::clone(&cancellation),
         });
-        Ok(cancellation)
+        Ok((
+            cancellation,
+            ActiveAnalysisGuard {
+                control: Arc::clone(self),
+                project_id,
+            },
+        ))
     }
 
     pub fn cancel(&self, project_id: &str) -> Result<(), CommandError> {

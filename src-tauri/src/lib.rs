@@ -5,19 +5,22 @@ mod commands;
 mod database;
 mod errors;
 mod gemini;
+mod highlighter;
 mod logging;
+mod path_guard;
 mod project_store;
 
 use serde::Serialize;
 use sqlx::SqlitePool;
-use std::sync::Arc;
-use tauri::Manager;
-#[cfg(all(debug_assertions, any(target_os = "linux", target_os = "windows")))]
+use std::{sync::Arc, time::Duration};
+use tauri::{Emitter, Manager};
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 use tauri_plugin_deep_link::DeepLinkExt;
 
 pub(crate) struct AppState {
     pub(crate) database: SqlitePool,
     pub(crate) analysis_control: Arc<analysis_control::AnalysisControl>,
+    pub(crate) http_client: reqwest::Client,
 }
 
 #[derive(Serialize)]
@@ -45,13 +48,35 @@ async fn app_info(state: tauri::State<'_, AppState>) -> Result<AppInfo, errors::
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|_app, _argv, _cwd| {}))
+        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            // tauri-plugin-deep-link ignores invocations with more than one CLI argument;
+            // forward any astryx:// callback URL explicitly in case the OS launcher adds flags.
+            if argv.len() > 2 {
+                let urls: Vec<String> = argv
+                    .iter()
+                    .skip(1)
+                    .filter(|arg| arg.starts_with("astryx://"))
+                    .cloned()
+                    .collect();
+                if !urls.is_empty() {
+                    let _ = app.emit("deep-link://new-url", urls);
+                }
+            }
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.unminimize();
+                if let Err(error) = window.set_focus() {
+                    tracing::warn!(%error, "Could not focus ASTRYX after a second-instance launch");
+                }
+            }
+        }))
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
-            #[cfg(all(debug_assertions, any(target_os = "linux", target_os = "windows")))]
-            app.deep_link().register_all()?;
+            #[cfg(any(target_os = "linux", target_os = "windows"))]
+            if let Err(error) = app.deep_link().register_all() {
+                tracing::warn!(%error, "Could not register astryx:// deep-link handler");
+            }
 
             let log_directory = app.path().app_log_dir()?;
             let log_guard = logging::initialize(&log_directory)?;
@@ -61,10 +86,14 @@ pub fn run() {
             std::fs::create_dir_all(&data_directory)?;
             let database_path = data_directory.join("astryx.sqlite3");
             let database = tauri::async_runtime::block_on(database::connect(&database_path))?;
+            let http_client = reqwest::Client::builder()
+                .timeout(Duration::from_secs(50))
+                .build()?;
             tracing::info!("ASTRYX local database initialized");
             app.manage(AppState {
                 database,
                 analysis_control: Arc::new(analysis_control::AnalysisControl::default()),
+                http_client,
             });
             Ok(())
         })
