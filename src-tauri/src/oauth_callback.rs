@@ -15,12 +15,14 @@ use std::{
 use tauri::{AppHandle, Emitter, Manager};
 
 const CALLBACK_PATH: &str = "/auth/callback";
+const PREFERRED_PORT: u16 = 43_821;
 const SERVER_TIMEOUT: Duration = Duration::from_secs(180);
 static LISTENER_GENERATION: AtomicU64 = AtomicU64::new(0);
 
 #[tauri::command]
 pub fn start_oauth_callback_server(app: AppHandle) -> Result<String, String> {
-    let listener = TcpListener::bind("127.0.0.1:0")
+    let listener = TcpListener::bind(("127.0.0.1", PREFERRED_PORT))
+        .or_else(|_| TcpListener::bind("127.0.0.1:0"))
         .map_err(|error| format!("Could not start local sign-in listener: {error}"))?;
     let port = listener
         .local_addr()
@@ -99,7 +101,9 @@ fn handle_connection(mut stream: TcpStream, port: u16, app: &AppHandle) -> bool 
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();
         let _ = window.unminimize();
+        let _ = window.set_always_on_top(true);
         let _ = window.set_focus();
+        let _ = window.set_always_on_top(false);
     }
 
     true
@@ -143,15 +147,10 @@ fn callback_html(is_error: bool) -> &'static str {
 <body>
 <main>
   <h1>Signed in to ASTRYX</h1>
-  <p>Returning to the app. You can close this tab.</p>
-  <a href="astryx://focus">Return to ASTRYX</a>
+  <p>You can close this tab and return to the app.</p>
+  <a href="astryx://focus">Open ASTRYX</a>
 </main>
-<script>
-  setTimeout(function(){
-    window.location.href="astryx://focus";
-    setTimeout(function(){try{window.close();}catch(_){}},350);
-  },80);
-</script>
+<script>setTimeout(function(){try{window.close();}catch(_){}},200);</script>
 </body>
 </html>"#
     }

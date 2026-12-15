@@ -73,9 +73,11 @@ pub fn run() {
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.show();
                 let _ = window.unminimize();
+                let _ = window.set_always_on_top(true);
                 if let Err(error) = window.set_focus() {
                     tracing::warn!(%error, "Could not focus ASTRYX after a second-instance launch");
                 }
+                let _ = window.set_always_on_top(false);
             }
         }))
         .plugin(tauri_plugin_deep_link::init())
