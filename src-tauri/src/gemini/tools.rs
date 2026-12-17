@@ -17,10 +17,10 @@ use crate::{
 };
 
 const MAX_SOURCE_CONTEXT_BYTES: u64 = 64 * 1024;
-const MAX_AGENT_TOOL_SOURCE_BYTES: u64 = 8 * 1024;
-const MAX_AGENT_TOOL_SOURCE_LINES: usize = 100;
-const MAX_AGENT_GRAPH_NODES: usize = 35;
-const MAX_AGENT_GRAPH_EDGES: usize = 50;
+const MAX_AGENT_TOOL_SOURCE_BYTES: u64 = 24 * 1024;
+const MAX_AGENT_TOOL_SOURCE_LINES: usize = 180;
+const MAX_AGENT_GRAPH_NODES: usize = 50;
+const MAX_AGENT_GRAPH_EDGES: usize = 80;
 
 pub(super) struct AgentToolContext<'a> {
     pub app: &'a AppHandle,
@@ -136,9 +136,18 @@ pub(super) async fn run_agent_tool(
             .await
             .map_err(|_| "The scanned source file could not be read.".to_owned())??;
 
+            let start_line = args
+                .get("startLine")
+                .and_then(Value::as_u64)
+                .and_then(|v| usize::try_from(v).ok())
+                .unwrap_or(1)
+                .max(1);
+            let skip_lines = start_line.saturating_sub(1);
             ctx.valid_paths.insert(relative_path.clone());
             let source_lines = excerpt.content.lines().collect::<Vec<_>>();
-            let end_line = source_lines.len().clamp(1, MAX_AGENT_TOOL_SOURCE_LINES);
+            let end_line = (skip_lines + MAX_AGENT_TOOL_SOURCE_LINES)
+                .min(source_lines.len())
+                .max(start_line);
             emit_ai_activity(
                 ctx.app,
                 ctx.project_id,
@@ -146,16 +155,17 @@ pub(super) async fn run_agent_tool(
                 true,
                 "read",
                 Some(&relative_path),
-                Some((1, end_line)),
-                format!("Scanning {relative_path} (L1-{end_line})"),
+                Some((start_line, end_line)),
+                format!("Scanning {relative_path} (L{start_line}-{end_line})"),
             );
-            let truncated = excerpt.truncated || source_lines.len() > MAX_AGENT_TOOL_SOURCE_LINES;
+            let truncated = excerpt.truncated || source_lines.len() > end_line;
             let lines = source_lines
                 .into_iter()
+                .skip(skip_lines)
                 .take(MAX_AGENT_TOOL_SOURCE_LINES)
                 .enumerate()
                 .map(|(index, line)| {
-                    let line_number = index + 1;
+                    let line_number = start_line + index;
                     ctx.valid_citations
                         .insert((relative_path.clone(), line_number));
                     format!("{line_number}: {line}")

@@ -33,7 +33,7 @@ export interface GeminiExplanation {
   usage?: AiUsageQuota;
 }
 
-export type GeminiMode = 'architecture' | 'file' | 'suggestions';
+export type GeminiMode = 'auto' | 'architecture' | 'file' | 'suggestions';
 
 export type MapFocusContext = {
   selectedPath: string | null;

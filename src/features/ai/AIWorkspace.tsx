@@ -79,7 +79,7 @@ export function AIWorkspace({
     () => draftStore.get(threadKey(projectId, analysisId))?.question ?? '',
   );
   const [mode, setMode] = useState<GeminiMode>(
-    () => draftStore.get(threadKey(projectId, analysisId))?.mode ?? 'architecture',
+    () => draftStore.get(threadKey(projectId, analysisId))?.mode ?? 'auto',
   );
   const [selectedPath, setSelectedPath] = useState<string | null>(
     mapFocus?.selectedPath ?? mapSelectedPath ?? null,
@@ -131,8 +131,7 @@ export function AIWorkspace({
     setFileResults([]);
     setFileError(null);
     setLoading(false);
-    const nextMode = savedDraft?.mode ?? 'architecture';
-    setMode(!initialPath && nextMode === 'file' ? 'architecture' : nextMode);
+    setMode(savedDraft?.mode ?? 'auto');
   }, [analysisId, projectId]);
 
   useEffect(() => {
@@ -369,7 +368,10 @@ export function AIWorkspace({
     };
 
     setMessages((prev) => [...prev, userMessage]);
-    if (overrideText === undefined) setQuestion('');
+    if (overrideText === undefined) {
+      setQuestion('');
+      setMode('auto');
+    }
     setFilePickerOpen(false);
     setLoading(true);
 
@@ -580,7 +582,6 @@ export function AIWorkspace({
         compact={compact}
         loading={loading}
         question={question}
-        mode={mode}
         selectedPath={selectedPath}
         hasScopedFocus={hasScopedFocus}
         focusLabel={activeFocus.label}
@@ -592,7 +593,6 @@ export function AIWorkspace({
         searchingFiles={searchingFiles}
         questionInputRef={questionInputRef}
         onQuestionChange={setQuestion}
-        onModeChange={setMode}
         onToggleFilePicker={() => setFilePickerOpen((open) => !open)}
         onCloseFilePicker={() => setFilePickerOpen(false)}
         onFileQueryChange={setFileQuery}

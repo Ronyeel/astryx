@@ -1,13 +1,10 @@
 import type { RefObject } from 'react';
 import type { ScannedFile } from '@/lib/analysis';
-import type { GeminiMode } from '@/lib/gemini';
-import { MODE_OPTIONS } from './types';
 
 type ChatComposerProps = {
   compact: boolean;
   loading: boolean;
   question: string;
-  mode: GeminiMode;
   selectedPath: string | null;
   hasScopedFocus: boolean;
   focusLabel: string;
@@ -19,7 +16,6 @@ type ChatComposerProps = {
   searchingFiles: boolean;
   questionInputRef: RefObject<HTMLTextAreaElement | null>;
   onQuestionChange: (value: string) => void;
-  onModeChange: (mode: GeminiMode) => void;
   onToggleFilePicker: () => void;
   onCloseFilePicker: () => void;
   onFileQueryChange: (value: string) => void;
@@ -32,7 +28,6 @@ export function ChatComposer({
   compact,
   loading,
   question,
-  mode,
   selectedPath,
   hasScopedFocus,
   focusLabel,
@@ -44,7 +39,6 @@ export function ChatComposer({
   searchingFiles,
   questionInputRef,
   onQuestionChange,
-  onModeChange,
   onToggleFilePicker,
   onCloseFilePicker,
   onFileQueryChange,
@@ -149,52 +143,25 @@ export function ChatComposer({
             placeholder="Ask anything about your codebase… (Enter to send)"
           />
 
-          <div className="mt-1 flex flex-wrap items-center justify-between gap-1.5 px-1 pt-1">
-            <div className="flex min-w-0 flex-wrap items-center gap-1">
-              <button
-                type="button"
-                onClick={onToggleFilePicker}
-                className={`whitespace-nowrap rounded-md border ${compact ? 'px-1.5' : 'px-2'} py-1 text-[11px] font-medium transition-colors ${
-                  filePickerOpen || selectedPath
-                    ? 'border-border-strong bg-background text-foreground'
-                    : 'border-transparent text-muted-foreground hover:bg-background hover:text-foreground'
-                }`}
-              >
-                @ File
-              </button>
-              <span className="select-none text-border-strong" aria-hidden="true">
-                |
-              </span>
-              <div
-                className="flex flex-wrap items-center gap-0.5"
-                role="group"
-                aria-label="Chat mode"
-              >
-                {MODE_OPTIONS.map((option) => (
-                  <button
-                    key={option.id}
-                    type="button"
-                    aria-pressed={mode === option.id}
-                    disabled={loading || (option.id === 'file' && !selectedPath)}
-                    onClick={() => onModeChange(option.id)}
-                    className={`whitespace-nowrap rounded-md ${compact ? 'px-1.5' : 'px-2'} py-1 text-[11px] font-medium transition-colors ${
-                      mode === option.id
-                        ? 'bg-background text-foreground shadow-[inset_0_0_0_1px_var(--border-strong)]'
-                        : 'text-muted-foreground hover:text-foreground'
-                    } disabled:opacity-35`}
-                  >
-                    {option.label}
-                  </button>
-                ))}
-              </div>
-            </div>
+          <div className="mt-1 flex items-center justify-between gap-1.5 px-1 pt-1">
+            <button
+              type="button"
+              onClick={onToggleFilePicker}
+              className={`whitespace-nowrap rounded-md border ${compact ? 'px-1.5' : 'px-2'} py-1 text-[11px] font-medium transition-colors ${
+                filePickerOpen || selectedPath
+                  ? 'border-border-strong bg-background text-foreground'
+                  : 'border-transparent text-muted-foreground hover:bg-background hover:text-foreground'
+              }`}
+            >
+              @ File
+            </button>
 
             <button
               className="ml-auto inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-foreground text-xs font-semibold text-background transition-opacity hover:opacity-90 disabled:opacity-35"
               type="button"
               aria-label={loading ? 'Sending message' : 'Send message'}
               title="Send (Enter)"
-              disabled={loading || (mode === 'file' && !selectedPath)}
+              disabled={loading}
               onClick={onSend}
             >
               ↑

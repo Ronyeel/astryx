@@ -21,9 +21,3 @@ export type ChatMessage =
       retryText: string;
       retryMode: GeminiMode;
     };
-
-export const MODE_OPTIONS: { id: GeminiMode; label: string }[] = [
-  { id: 'architecture', label: 'Architecture' },
-  { id: 'file', label: 'File' },
-  { id: 'suggestions', label: 'Review' },
-];

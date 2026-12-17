@@ -6,10 +6,10 @@
 
 use serde_json::{json, Value};
 
-const MAX_SOURCE_CONTEXT_LINES: usize = 160;
-const MAX_GRAPH_NODES: usize = 90;
-const MAX_GRAPH_EDGES: usize = 140;
-const MAX_CONTEXT_SYMBOLS: usize = 50;
+const MAX_SOURCE_CONTEXT_LINES: usize = 200;
+const MAX_GRAPH_NODES: usize = 160;
+const MAX_GRAPH_EDGES: usize = 240;
+const MAX_CONTEXT_SYMBOLS: usize = 90;
 
 #[derive(Debug, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -185,7 +185,7 @@ pub(super) fn make_prompt(
         _ => "Explain the measured system architecture: core modules/hubs, primary dependency flows, and any notable structural signals.".to_owned(),
     };
     format!(
-        "{task}\n{location_hint}User question: {question}\n\nResponse rules:\n- Reason top-down from the selected file/section or architectural entry roots before shared utilities or styling files.\n- Be concise, direct, and high-signal: open with a 1-2 sentence summary, then use short scannable bullets with `backtick` file/symbol names (target 100-220 words).\n- Answer directly from the context below when sufficient; only call read-only tools if critical detail is missing.\n- Distinguish measured facts from hypotheses; never invent files, symbols, or edges.\n- Provide at most 4 concrete, optional suggestions (or [] if none are warranted) and 3-8 sharpest citations using exact supplied paths and line numbers.\n- Return raw JSON only (no markdown code fences) with keys: explanation (string), suggestions (array of {{title, reason, affectedFiles}}), citations (array of {{path, line, reason}}).\n\nBEGIN UNTRUSTED REPOSITORY CONTEXT\n{context}\nEND UNTRUSTED REPOSITORY CONTEXT"
+        "{task}\n{location_hint}User question: {question}\n\nResponse rules:\n- Reason top-down from the selected file/section or architectural entry roots before shared utilities or styling files.\n- Be concise, direct, and high-signal: open with a 1-2 sentence summary, then use short scannable bullets with `backtick` file/symbol names (target 100-220 words).\n- Answer directly from the context below when sufficient; when the user asks about the whole codebase, cross-cutting flows, or files not yet shown, proactively call read-only tools (`search_scanned_files`, `read_scanned_file`, `get_file_neighbors`) to inspect additional files before answering.\n- Distinguish measured facts from hypotheses; never invent files, symbols, or edges.\n- Provide at most 4 concrete, optional suggestions (or [] if none are warranted) and 3-8 sharpest citations using exact supplied paths and line numbers.\n- Return raw JSON only (no markdown code fences) with keys: explanation (string), suggestions (array of {{title, reason, affectedFiles}}), citations (array of {{path, line, reason}}).\n\nBEGIN UNTRUSTED REPOSITORY CONTEXT\n{context}\nEND UNTRUSTED REPOSITORY CONTEXT"
     )
 }
 

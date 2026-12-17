@@ -24,14 +24,14 @@ use tools::{
 };
 
 const MAX_QUESTION_CHARS: usize = 1_000;
-const MAX_HUB_EXCERPT_LINES: usize = 45;
-const MAX_SOURCE_CONTEXT_LINES: usize = 160;
-const MAX_GRAPH_NODES: usize = 90;
-const MAX_CONTEXT_SYMBOLS: usize = 50;
-const MAX_CONTEXT_CYCLES: usize = 8;
+const MAX_HUB_EXCERPT_LINES: usize = 75;
+const MAX_SOURCE_CONTEXT_LINES: usize = 200;
+const MAX_GRAPH_NODES: usize = 160;
+const MAX_CONTEXT_SYMBOLS: usize = 90;
+const MAX_CONTEXT_CYCLES: usize = 12;
 const MAX_AI_CITATIONS: usize = 12;
-const MAX_AGENT_TOOL_ROUNDS: usize = 2;
-const MAX_AGENT_TOOL_CALLS: usize = 4;
+const MAX_AGENT_TOOL_ROUNDS: usize = 4;
+const MAX_AGENT_TOOL_CALLS: usize = 10;
 
 // None lets the Edge Function pick the first healthy model from its full free-tier pool;
 // explicit models serve as secondary client-side fallbacks on transient failures.
@@ -168,14 +168,18 @@ async fn explain_codebase_inner(
         supabase_publishable_key,
     } = request;
 
-    if !matches!(mode.as_str(), "architecture" | "file" | "suggestions") {
-        return Err("Choose an architecture, file, or improvement request.".to_owned());
+    if !matches!(
+        mode.as_str(),
+        "auto" | "architecture" | "file" | "suggestions"
+    ) {
+        return Err("Choose a valid explanation mode.".to_owned());
     }
     let question = question.trim();
     if question.is_empty() || question.chars().count() > MAX_QUESTION_CHARS {
         return Err("Enter a question under 1,000 characters.".to_owned());
     }
-    if mode == "file" && selected_path.is_none() {
+    let effective_mode = resolve_effective_mode(mode.as_str(), question, selected_path.as_deref());
+    if effective_mode == "file" && selected_path.is_none() {
         return Err("Select a file before requesting a file explanation.".to_owned());
     }
 
@@ -256,14 +260,45 @@ async fn explain_codebase_inner(
         .await
         .map_err(|_| "Saved architecture cycles could not be loaded.".to_owned())?;
 
-    let root_reads = if selected_path.is_none() {
-        pick_architectural_roots(&graph.nodes, selected_folder.as_deref(), 2)
+    let broad_scan = needs_broad_codebase_scan(question, effective_mode, selected_path.as_deref());
+    let root_read_limit = if broad_scan { 5 } else { 3 };
+    let root_reads = if selected_path.is_none() || broad_scan {
+        pick_architectural_roots(&graph.nodes, selected_folder.as_deref(), root_read_limit)
     } else {
         Vec::new()
     };
 
+    // Proactively search for files matching identifiers or filenames mentioned in the question
+    // so both hosted and BYOK models immediately receive relevant cross-codebase files.
+    let mut question_matched_paths = Vec::new();
+    for hint in extract_question_file_hints(question) {
+        if question_matched_paths.len() >= 2 {
+            break;
+        }
+        if let Ok(matches) =
+            analysis_store::search_files(&state.database, &project_id, &analysis_id, &hint).await
+        {
+            for item in matches {
+                if selected_path.as_deref() == Some(item.relative_path.as_str())
+                    || root_reads.iter().any(|p| p == &item.relative_path)
+                    || question_matched_paths
+                        .iter()
+                        .any(|p| p == &item.relative_path)
+                {
+                    continue;
+                }
+                question_matched_paths.push(item.relative_path);
+                if question_matched_paths.len() >= 2 {
+                    break;
+                }
+            }
+        }
+    }
+
+    let mut symbol_reads = root_reads.clone();
+    symbol_reads.extend(question_matched_paths.iter().cloned());
     let symbol_paths: Vec<&str> =
-        select_symbol_paths(&graph, selected_path.as_deref(), &root_reads, 24);
+        select_symbol_paths(&graph, selected_path.as_deref(), &symbol_reads, 36);
     let symbols = analysis_store::top_symbols_for_files(
         &state.database,
         &analysis_id,
@@ -273,17 +308,25 @@ async fn explain_codebase_inner(
     .await
     .unwrap_or_default();
 
-    let excerpt_targets: Vec<(String, usize)> = if let Some(path) = selected_path.as_deref() {
-        vec![(path.to_owned(), MAX_SOURCE_CONTEXT_LINES)]
-    } else {
-        // Emit secondary root first and #1 primary root last so Code Inspector opens
-        // and lands on the primary architectural root (never leaf style/theme files).
-        root_reads
-            .into_iter()
-            .rev()
-            .map(|path| (path, MAX_HUB_EXCERPT_LINES))
-            .collect()
-    };
+    let mut excerpt_targets: Vec<(String, usize)> = Vec::new();
+    let mut seen_targets = HashSet::new();
+    for path in question_matched_paths {
+        if seen_targets.insert(path.clone()) {
+            excerpt_targets.push((path, MAX_HUB_EXCERPT_LINES));
+        }
+    }
+    // Emit secondary roots first and #1 primary root (or selected file) last so
+    // Code Inspector opens and lands on the primary target.
+    for path in root_reads.into_iter().rev() {
+        if seen_targets.insert(path.clone()) {
+            excerpt_targets.push((path, MAX_HUB_EXCERPT_LINES));
+        }
+    }
+    if let Some(path) = selected_path.as_deref() {
+        if seen_targets.insert(path.to_owned()) {
+            excerpt_targets.push((path.to_owned(), MAX_SOURCE_CONTEXT_LINES));
+        }
+    }
     for (path, max_lines) in &excerpt_targets {
         emit_ai_activity(
             app,
@@ -349,7 +392,7 @@ async fn explain_codebase_inner(
         focus_summary.as_deref(),
     );
     let prompt = make_prompt(
-        mode.as_str(),
+        effective_mode,
         question,
         selected_path.as_deref(),
         selected_folder.as_deref(),
@@ -779,6 +822,139 @@ fn select_symbol_paths<'a>(
     chosen
 }
 
+fn resolve_effective_mode<'a>(
+    requested: &'a str,
+    question: &str,
+    selected_path: Option<&str>,
+) -> &'a str {
+    if requested != "auto" {
+        return requested;
+    }
+    let lower = question.to_ascii_lowercase();
+    let wants_review = [
+        "review",
+        "refactor",
+        "improve",
+        "improvement",
+        "suggest",
+        "bug",
+        "issue",
+        "security",
+        "vulnerab",
+        "audit",
+        "clean up",
+        "cleanup",
+        "dead code",
+        "unused",
+        "optimi",
+        "smell",
+        "fix",
+        "risk",
+        "debt",
+    ]
+    .iter()
+    .any(|kw| lower.contains(kw));
+    if wants_review {
+        return "suggestions";
+    }
+
+    let wants_repo_overview = [
+        "whole codebase",
+        "entire codebase",
+        "entire repo",
+        "whole repo",
+        "architecture",
+        "overview",
+        "project structure",
+        "all files",
+        "across the",
+        "how does the app",
+        "how does this project",
+    ]
+    .iter()
+    .any(|kw| lower.contains(kw));
+    if wants_repo_overview {
+        return "architecture";
+    }
+
+    if selected_path.is_some() {
+        "file"
+    } else {
+        "architecture"
+    }
+}
+
+fn needs_broad_codebase_scan(
+    question: &str,
+    effective_mode: &str,
+    selected_path: Option<&str>,
+) -> bool {
+    if selected_path.is_none() {
+        return true;
+    }
+    let lower = question.to_ascii_lowercase();
+    effective_mode == "architecture"
+        || [
+            "whole",
+            "entire",
+            "all files",
+            "codebase",
+            "everywhere",
+            "across",
+            "end-to-end",
+            "end to end",
+            "audit",
+        ]
+        .iter()
+        .any(|kw| lower.contains(kw))
+}
+
+fn extract_question_file_hints(question: &str) -> Vec<String> {
+    let mut hints = Vec::new();
+    for raw in question.split_whitespace() {
+        let token = raw.trim_matches(|ch: char| {
+            matches!(
+                ch,
+                '`' | '"' | '\'' | ',' | ';' | ':' | '(' | ')' | '[' | ']' | '{' | '}' | '?' | '!'
+            )
+        });
+        if token.len() < 3 || token.len() > 80 {
+            continue;
+        }
+        let looks_like_path_or_file = token.contains('/')
+            || token.rsplit_once('.').is_some_and(|(stem, ext)| {
+                !stem.is_empty()
+                    && matches!(
+                        ext.to_ascii_lowercase().as_str(),
+                        "ts" | "tsx"
+                            | "js"
+                            | "jsx"
+                            | "rs"
+                            | "py"
+                            | "go"
+                            | "java"
+                            | "cpp"
+                            | "cc"
+                            | "c"
+                            | "h"
+                            | "hpp"
+                            | "cs"
+                            | "php"
+                            | "sql"
+                            | "toml"
+                            | "json"
+                    )
+            });
+        if looks_like_path_or_file && !hints.iter().any(|existing| existing == token) {
+            hints.push(token.to_owned());
+            if hints.len() >= 3 {
+                break;
+            }
+        }
+    }
+    hints
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -821,5 +997,41 @@ mod tests {
         let picked = pick_architectural_roots(&nodes, Some("src/services"), 2);
         assert_eq!(picked[0], "src/services/index.js");
         assert_eq!(picked[1], "src/services/apiService.js");
+    }
+
+    #[test]
+    fn auto_mode_infers_review_file_and_architecture_intents() {
+        assert_eq!(
+            resolve_effective_mode(
+                "auto",
+                "Review this for security issues and dead code",
+                None
+            ),
+            "suggestions"
+        );
+        assert_eq!(
+            resolve_effective_mode("auto", "What does this file export?", Some("src/App.tsx")),
+            "file"
+        );
+        assert_eq!(
+            resolve_effective_mode(
+                "auto",
+                "Explain the whole codebase architecture",
+                Some("src/App.tsx")
+            ),
+            "architecture"
+        );
+        assert_eq!(
+            resolve_effective_mode("auto", "How does data flow?", None),
+            "architecture"
+        );
+    }
+
+    #[test]
+    fn extracts_explicit_file_and_path_hints_from_questions() {
+        let hints = extract_question_file_hints(
+            "Compare `src/lib/gemini.ts` with dead_code.rs and ignore hello.world?",
+        );
+        assert_eq!(hints, vec!["src/lib/gemini.ts", "dead_code.rs"]);
     }
 }
