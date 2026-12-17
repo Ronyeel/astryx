@@ -17,6 +17,7 @@ import { useAiActivity } from '@/lib/ai-activity';
 import type { MapFocusContext } from '@/lib/gemini';
 import { getAppInfo, isDesktopRuntime } from '@/lib/tauri';
 import { RefreshIcon, TabIcon } from '@/components/architecture-map/Icons';
+import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { OverviewModal, ProjectsView } from '@/components/workspace/AnalysisViews';
 import brandLogo from '@/assets/brand/astryx-logo.webp';
 
@@ -577,50 +578,60 @@ export default function App() {
             {analysisSummary?.projectId === activeProject.id && (
               <>
                 {activePage === 'ai' && (
-                  <Suspense
-                    fallback={
-                      <p className="px-4 py-6 text-sm text-muted-foreground" role="status">
-                        Loading Architecture AI…
-                      </p>
-                    }
+                  <ErrorBoundary
+                    fallbackTitle="Architecture AI could not render"
+                    onReset={() => setActivePage('projects')}
                   >
-                    <AIWorkspace
-                      projectId={activeProject.id}
-                      analysisId={analysisSummary.analysisId}
-                      projectName={activeProject.displayName}
-                      mapSelectedPath={mapFocus?.selectedPath ?? null}
-                      mapFocus={mapFocus}
-                      onExitFullscreen={() => setActivePage('map')}
-                      onSelectCitation={(path, line) => {
-                        setPendingCitation({
-                          analysisId: analysisSummary.analysisId,
-                          path,
-                          line,
-                          id: Date.now(),
-                        });
-                        setActivePage('map');
-                      }}
-                    />
-                  </Suspense>
+                    <Suspense
+                      fallback={
+                        <p className="px-4 py-6 text-sm text-muted-foreground" role="status">
+                          Loading Architecture AI…
+                        </p>
+                      }
+                    >
+                      <AIWorkspace
+                        projectId={activeProject.id}
+                        analysisId={analysisSummary.analysisId}
+                        projectName={activeProject.displayName}
+                        mapSelectedPath={mapFocus?.selectedPath ?? null}
+                        mapFocus={mapFocus}
+                        onExitFullscreen={() => setActivePage('map')}
+                        onSelectCitation={(path, line) => {
+                          setPendingCitation({
+                            analysisId: analysisSummary.analysisId,
+                            path,
+                            line,
+                            id: Date.now(),
+                          });
+                          setActivePage('map');
+                        }}
+                      />
+                    </Suspense>
+                  </ErrorBoundary>
                 )}
 
                 {activePage === 'map' && (
-                  <Suspense
-                    fallback={
-                      <p className="px-4 py-6 text-sm text-muted-foreground" role="status">
-                        Loading dependency map…
-                      </p>
-                    }
+                  <ErrorBoundary
+                    fallbackTitle="Architecture Map could not render"
+                    onReset={() => setActivePage('projects')}
                   >
-                    <ArchitectureMap
-                      key={analysisSummary.analysisId}
-                      projectId={activeProject.id}
-                      analysisId={analysisSummary.analysisId}
-                      initialCitation={pendingCitation}
-                      onExpandAI={() => setActivePage('ai')}
-                      onFocusChange={setMapFocus}
-                    />
-                  </Suspense>
+                    <Suspense
+                      fallback={
+                        <p className="px-4 py-6 text-sm text-muted-foreground" role="status">
+                          Loading dependency map…
+                        </p>
+                      }
+                    >
+                      <ArchitectureMap
+                        key={analysisSummary.analysisId}
+                        projectId={activeProject.id}
+                        analysisId={analysisSummary.analysisId}
+                        initialCitation={pendingCitation}
+                        onExpandAI={() => setActivePage('ai')}
+                        onFocusChange={setMapFocus}
+                      />
+                    </Suspense>
+                  </ErrorBoundary>
                 )}
               </>
             )}

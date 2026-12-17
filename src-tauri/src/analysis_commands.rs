@@ -43,7 +43,7 @@ pub struct AnalysisProgressPayload {
 #[serde(rename_all = "camelCase")]
 pub struct ScannedFileSummary {
     pub relative_path: String,
-    pub language: &'static str,
+    pub language: String,
     pub size_bytes: u64,
     pub parse_eligible: bool,
 }
@@ -319,11 +319,7 @@ fn summary_from_snapshot(snapshot: analysis_store::AnalysisSnapshot) -> Analysis
         .take(SAMPLE_FILE_LIMIT)
         .map(|file| ScannedFileSummary {
             relative_path: file.relative_path,
-            language: if file.language == "typescript" {
-                "typescript"
-            } else {
-                "javascript"
-            },
+            language: file.language,
             size_bytes: u64::try_from(file.size_bytes).unwrap_or_default(),
             parse_eligible: file.parse_eligible,
         })

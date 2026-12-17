@@ -722,3 +722,105 @@ fn extract_c_style_method_name(trimmed: &str) -> Option<&str> {
     }
     Some(name)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extracts_rust_symbols_and_imports() {
+        let src = r#"
+mod helpers;
+use crate::db::Connection;
+
+pub struct Server {}
+pub async fn start_server() {}
+fn private_helper() {}
+"#;
+        let (symbols, imports) = extract_non_js_file("src/main.rs", SourceLanguage::Rust, src);
+        let names: Vec<&str> = symbols.iter().map(|s| s.name.as_str()).collect();
+        assert!(names.contains(&"Server"));
+        assert!(names.contains(&"start_server"));
+        assert!(names.contains(&"private_helper"));
+        assert!(symbols
+            .iter()
+            .any(|s| s.name == "start_server" && s.exported));
+        assert!(symbols
+            .iter()
+            .any(|s| s.name == "private_helper" && !s.exported));
+        assert!(imports.iter().any(|i| i.source.contains("helpers")));
+        assert!(imports.iter().any(|i| i.source.contains("crate::db")));
+    }
+
+    #[test]
+    fn extracts_python_symbols_and_imports() {
+        let src = r#"
+import os
+from services.sim import run_sim
+
+class Engine:
+    def step(self):
+        pass
+
+def _internal():
+    pass
+"#;
+        let (symbols, imports) = extract_non_js_file("src/server.py", SourceLanguage::Python, src);
+        assert!(symbols
+            .iter()
+            .any(|s| s.name == "Engine" && s.kind == SymbolKind::Class && s.exported));
+        assert!(symbols.iter().any(|s| s.name == "step"));
+        assert!(symbols.iter().any(|s| s.name == "_internal" && !s.exported));
+        assert!(imports.iter().any(|i| i.source == "os"));
+        assert!(imports.iter().any(|i| i.source == "services.sim"));
+    }
+
+    #[test]
+    fn extracts_go_java_cpp_csharp_and_php() {
+        let (go_syms, go_imps) = extract_non_js_file(
+            "cmd/main.go",
+            SourceLanguage::Go,
+            "package main\nimport \"fmt\"\ntype Router struct{}\nfunc Handle() {}\n",
+        );
+        assert!(go_syms.iter().any(|s| s.name == "Router" && s.exported));
+        assert!(go_syms.iter().any(|s| s.name == "Handle" && s.exported));
+        assert!(go_imps.iter().any(|i| i.source == "fmt"));
+
+        let (java_syms, java_imps) = extract_non_js_file(
+            "src/App.java",
+            SourceLanguage::Java,
+            "import com.acme.Core;\npublic class App {\n  public void run() {\n  }\n}\n",
+        );
+        assert!(java_syms.iter().any(|s| s.name == "App" && s.exported));
+        assert!(java_syms.iter().any(|s| s.name == "run"));
+        assert!(java_imps.iter().any(|i| i.source == "com.acme.Core"));
+
+        let (cpp_syms, cpp_imps) = extract_non_js_file(
+            "src/engine.cpp",
+            SourceLanguage::Cpp,
+            "#include \"engine.h\"\nclass Engine {};\nint run_loop() {\n  return 0;\n}\n",
+        );
+        assert!(cpp_syms.iter().any(|s| s.name == "Engine"));
+        assert!(cpp_syms.iter().any(|s| s.name == "run_loop"));
+        assert!(cpp_imps.iter().any(|i| i.source == "./engine.h"));
+
+        let (cs_syms, cs_imps) = extract_non_js_file(
+            "src/Program.cs",
+            SourceLanguage::CSharp,
+            "using System.IO;\npublic class Program {\n  public void Main() {\n  }\n}\n",
+        );
+        assert!(cs_syms.iter().any(|s| s.name == "Program" && s.exported));
+        assert!(cs_syms.iter().any(|s| s.name == "Main"));
+        assert!(cs_imps.iter().any(|i| i.source == "System.IO"));
+
+        let (php_syms, php_imps) = extract_non_js_file(
+            "src/index.php",
+            SourceLanguage::Php,
+            "<?php\nuse App\\Router;\nrequire_once './boot.php';\nclass Kernel {}\nfunction boot() {}\n",
+        );
+        assert!(php_syms.iter().any(|s| s.name == "Kernel"));
+        assert!(php_syms.iter().any(|s| s.name == "boot"));
+        assert!(php_imps.iter().any(|i| i.source == "App\\Router"));
+        assert!(php_imps.iter().any(|i| i.source == "./boot.php"));
+    }
+}

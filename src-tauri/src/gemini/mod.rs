@@ -36,8 +36,8 @@ const MAX_AGENT_TOOL_CALLS: usize = 4;
 // explicit models serve as secondary client-side fallbacks on transient failures.
 const CLIENT_FALLBACK_ATTEMPTS: [Option<&str>; 3] = [
     None,
-    Some("gemini-3.6-flash"),
-    Some("gemini-3.5-flash-lite"),
+    Some("gemini-3.1-flash-lite"),
+    Some("gemini-2.5-flash-lite"),
 ];
 
 #[derive(Debug, Deserialize, Serialize)]

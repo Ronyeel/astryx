@@ -1,14 +1,12 @@
 import { withSupabase } from 'npm:@supabase/server@1';
 
 const FREE_GEMINI_MODELS = [
-  'gemini-3.8-flash',
-  'gemini-3.6-flash',
-  'gemini-3.5-flash',
-  'gemini-3.5-flash-lite',
   'gemini-3.1-flash-lite',
   'gemini-3-flash-preview',
-  'gemini-2.5-flash-lite',
   'gemini-2.5-flash',
+  'gemini-2.5-flash-lite',
+  'gemini-2.0-flash',
+  'gemini-2.0-flash-lite',
 ] as const;
 const MAX_REQUEST_BYTES = 260_000;
 const MAX_CONTENTS = 12;
@@ -72,6 +70,7 @@ type JsonRecord = Record<string, unknown>;
 
 type QuotaSnapshot = {
   allowed: boolean;
+  runId: string | null;
   window5hUsed: number;
   window5hLimit: number;
   window5hResetAt: string | null;
@@ -79,6 +78,10 @@ type QuotaSnapshot = {
   weeklyLimit: number;
   weeklyResetAt: string | null;
 };
+
+function hasQuotaBackend(): boolean {
+  return Boolean(Deno.env.get('SUPABASE_URL') && Deno.env.get('SUPABASE_SERVICE_ROLE_KEY'));
+}
 
 async function callQuotaRpc(
   rpcName: 'get_ai_quota' | 'consume_ai_quota',
@@ -116,6 +119,7 @@ async function callQuotaRpc(
     }
     return {
       allowed: data.allowed !== false,
+      runId: typeof data.runId === 'string' ? data.runId : null,
       window5hUsed: data.window5hUsed,
       window5hLimit: data.window5hLimit,
       window5hResetAt: typeof data.window5hResetAt === 'string' ? data.window5hResetAt : null,
@@ -125,6 +129,33 @@ async function callQuotaRpc(
     };
   } catch {
     return null;
+  }
+}
+
+async function continueAgentRun(userId: string, runId: string): Promise<boolean> {
+  const supabaseUrl = Deno.env.get('SUPABASE_URL');
+  const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+  if (!supabaseUrl || !serviceRoleKey) return false;
+
+  try {
+    const response = await fetch(`${supabaseUrl.replace(/\/$/, '')}/rest/v1/rpc/continue_ai_run`, {
+      method: 'POST',
+      headers: {
+        apikey: serviceRoleKey,
+        authorization: `Bearer ${serviceRoleKey}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        p_user_id: userId,
+        p_run_id: runId,
+      }),
+      signal: AbortSignal.timeout(4_000),
+    });
+    if (!response.ok) return false;
+    const allowed: unknown = await response.json();
+    return allowed === true;
+  } catch {
+    return false;
   }
 }
 
@@ -191,25 +222,6 @@ export default {
       return Response.json({ error: 'Method not allowed.' }, { status: 405 });
     }
 
-    if (request.method === 'GET') {
-      const quota = await callQuotaRpc('get_ai_quota', userId);
-      return Response.json({
-        usage:
-          publicUsage(quota) ?? {
-            window5hUsed: 0,
-            window5hLimit: WINDOW_5H_LIMIT,
-            window5hResetAt: null,
-            weeklyUsed: 0,
-            weeklyLimit: WEEKLY_LIMIT,
-            weeklyResetAt: null,
-          },
-      });
-    }
-
-    if (request.method !== 'POST') {
-      return Response.json({ error: 'Method not allowed.' }, { status: 405 });
-    }
-
     let payload: unknown;
     try {
       const body = await request.text();
@@ -258,10 +270,17 @@ export default {
       return Response.json({ error: 'The AI service is not configured.' }, { status: 503 });
     }
 
-    const activeRunId = typeof runId === 'string' ? runId : crypto.randomUUID();
+    let activeRunId: string;
     let usageSnapshot: QuotaSnapshot | null = null;
+    const enforceQuota = hasQuotaBackend();
     if (runId === undefined) {
       usageSnapshot = await callQuotaRpc('consume_ai_quota', userId);
+      if (enforceQuota && !usageSnapshot) {
+        return Response.json(
+          { error: 'AI quota verification is temporarily unavailable. Please try again.' },
+          { status: 503 },
+        );
+      }
       if (usageSnapshot && !usageSnapshot.allowed) {
         const hit5h = usageSnapshot.window5hUsed >= usageSnapshot.window5hLimit;
         return Response.json(
@@ -274,6 +293,18 @@ export default {
           { status: 429 },
         );
       }
+      activeRunId = usageSnapshot?.runId ?? crypto.randomUUID();
+    } else {
+      if (enforceQuota) {
+        const validSession = await continueAgentRun(userId, runId);
+        if (!validSession) {
+          return Response.json(
+            { error: 'The AI agent session has expired. Start a new request.' },
+            { status: 400 },
+          );
+        }
+      }
+      activeRunId = runId;
     }
 
     const baseOrder = requestedModel

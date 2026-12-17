@@ -165,7 +165,7 @@ export async function handleGoogleAuthUrl(value: string): Promise<boolean> {
       return true;
     }
     if (!data.session) {
-      notifyError('Google sign-in completed, but no session was returned.');
+      notifyError('Sign-in completed, but no session was returned.');
       return true;
     }
     notifySession(data.session);
@@ -186,14 +186,14 @@ export async function handleGoogleAuthUrl(value: string): Promise<boolean> {
       return true;
     }
     if (!data.session) {
-      notifyError('Google sign-in completed, but no session was returned.');
+      notifyError('Sign-in completed, but no session was returned.');
       return true;
     }
     notifySession(data.session);
     return true;
   }
 
-  notifyError('The Google sign-in callback did not include an authorization code.');
+  notifyError('The sign-in callback did not include an authorization code.');
   return true;
 }
 
@@ -240,5 +240,5 @@ export function subscribeGoogleAuth(
 }
 
 function readError(error: unknown): string {
-  return readErrorMessage(error, 'Google sign-in could not be completed.');
+  return readErrorMessage(error, 'Sign-in could not be completed.');
 }

@@ -5,7 +5,7 @@
  * cursor-anchored damped wheel zoom, and hover blast-radius highlighting run at
  * 60+ FPS with zero React re-renders and 0% idle CPU usage.
  */
-import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef } from 'react';
 import type { ClusterHalo, MapEdge, MapNode } from './types';
 import { mapPalette } from './palette';
 
@@ -864,14 +864,7 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
   };
 
   // Hit-test world coordinates against nodes (reverse priority so top/selected nodes win)
-  const hitTestNode = (screenX: number, screenY: number): MapNode | null => {
-    const aiFocusIds = aiFocusNodeIdsRef.current;
-    const hasAiPulse = Boolean(aiFocusIds && aiFocusIds.size > 0);
-    const prefersReducedMotion = prefersReducedMotionRef.current;
-    if (hasAiPulse && !prefersReducedMotion) {
-      scheduleDraw();
-    }
-
+  const hitTestNode = useCallback((screenX: number, screenY: number): MapNode | null => {
     const cam = cameraRef.current;
     const wx = (screenX - cam.x) / cam.zoom;
     const wy = (screenY - cam.y) / cam.zoom;
@@ -895,7 +888,7 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
       }
     }
     return best;
-  };
+  }, []);
 
   // ResizeObserver & pointer/wheel listeners
   useEffect(() => {
@@ -1170,7 +1163,7 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
         rafRef.current = null;
       }
     };
-  }, []);
+  }, [hitTestNode]);
 
   return (
     <div ref={containerRef} className="relative h-full w-full overflow-hidden">

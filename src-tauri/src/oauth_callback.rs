@@ -74,7 +74,16 @@ fn handle_connection(mut stream: TcpStream, port: u16, app: &AppHandle) -> bool 
 
     let request = String::from_utf8_lossy(&buffer[..bytes_read]);
     let request_line = request.lines().next().unwrap_or("");
-    let target = request_line.split_whitespace().nth(1).unwrap_or("");
+    let mut parts = request_line.split_whitespace();
+    let method = parts.next().unwrap_or("");
+    let target = parts.next().unwrap_or("");
+
+    if method != "GET" {
+        let _ = stream.write_all(
+            b"HTTP/1.1 405 Method Not Allowed\r\nAllow: GET\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
+        );
+        return false;
+    }
 
     // Ignore secondary browser requests like /favicon.ico and keep waiting for the callback.
     let path_only = target.split('?').next().unwrap_or("");

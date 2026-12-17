@@ -209,7 +209,7 @@ pub async fn import_github_repo(
     let path_str = final_dir
         .to_str()
         .ok_or_else(|| "Imported repository path is not valid UTF-8.".to_owned())?;
-    project_store::add(&state.database, path_str.to_owned())
+    project_store::add_or_reopen(&state.database, path_str.to_owned())
         .await
         .map_err(|error| error.message.to_owned())
 }

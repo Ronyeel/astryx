@@ -182,7 +182,7 @@ export async function explainCodebase(request: {
       const { data: refreshed, error: refreshError } = await supabase.auth.refreshSession();
       if (refreshError) throw refreshError;
       if (!refreshed.session) {
-        throw new Error('Your Google sign-in expired and could not be refreshed. Sign in again.');
+        throw new Error('Your sign-in session expired and could not be refreshed. Sign in again.');
       }
 
       result = await invokeRequest(refreshed.session.access_token);

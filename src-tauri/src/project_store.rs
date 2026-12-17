@@ -70,6 +70,40 @@ pub async fn open(pool: &SqlitePool, id: String) -> Result<Project, CommandError
     .map_err(|error| CommandError::database("open_project", error))
 }
 
+pub async fn add_or_reopen(
+    pool: &SqlitePool,
+    selected_path: String,
+) -> Result<Project, CommandError> {
+    let (root_path, canonical_path, display_name) = normalize_selected_directory(&selected_path)?;
+
+    if let Some(existing) = sqlx::query_as::<_, Project>(
+        "UPDATE projects SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') \
+         WHERE canonical_path = ? \
+         RETURNING id, root_path, canonical_path, display_name, created_at, updated_at",
+    )
+    .bind(&canonical_path)
+    .fetch_optional(pool)
+    .await
+    .map_err(|error| CommandError::database("reopen_project", error))?
+    {
+        return Ok(existing);
+    }
+
+    let id = Uuid::new_v4().to_string();
+    sqlx::query_as::<_, Project>(
+        "INSERT INTO projects (id, root_path, canonical_path, display_name) \
+         VALUES (?, ?, ?, ?) \
+         RETURNING id, root_path, canonical_path, display_name, created_at, updated_at",
+    )
+    .bind(id)
+    .bind(root_path)
+    .bind(canonical_path)
+    .bind(display_name)
+    .fetch_one(pool)
+    .await
+    .map_err(|error| CommandError::database("add_or_reopen_project", error))
+}
+
 pub async fn get_validated(pool: &SqlitePool, id: &str) -> Result<Project, CommandError> {
     let project = sqlx::query_as::<_, Project>(
         "SELECT id, root_path, canonical_path, display_name, created_at, updated_at \
