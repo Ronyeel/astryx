@@ -294,7 +294,7 @@ export function CallGraphPanel({
               id="trace-from-symbol"
               value={activeSymbol ?? ''}
               onChange={(event) => setActiveSymbol(event.target.value || null)}
-              className="input h-7 px-2 font-mono text-[11px]"
+              className="select-input h-7 font-mono text-[11px]"
             >
               <option value="">Any symbol in {shortFileName(selectedPath)}</option>
               {callGraph.symbols.map((sym) => (
@@ -344,7 +344,7 @@ export function CallGraphPanel({
                   autoComplete="off"
                 />
                 {targetMatches.length > 0 && (
-                  <ul className="max-h-32 divide-y divide-border overflow-auto rounded border border-border-strong bg-background">
+                  <ul className="dropdown-surface mt-1 max-h-36 overflow-auto">
                     {targetMatches.map((match) => (
                       <li key={`${match.relativePath}:${match.name}:${match.startLine}`}>
                         <button
@@ -354,7 +354,7 @@ export function CallGraphPanel({
                             setTargetQuery('');
                             setTargetMatches([]);
                           }}
-                          className="flex w-full items-center justify-between gap-2 px-2 py-1.5 text-left font-mono text-[11px] text-muted-foreground hover:bg-card hover:text-foreground"
+                          className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left font-mono text-[11px] text-muted-foreground transition-colors hover:bg-white/[0.06] hover:text-foreground"
                         >
                           <span className="truncate">{match.name}</span>
                           <span className="shrink-0 truncate text-[10px] text-muted-foreground/70">

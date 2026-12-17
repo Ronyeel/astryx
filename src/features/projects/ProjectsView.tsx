@@ -189,7 +189,7 @@ export function ProjectsView({
                             <div
                               role="menu"
                               aria-label={`${project.displayName} actions`}
-                              className="absolute right-0 top-full z-40 mt-1 w-40 rounded-md border border-border-strong bg-card py-1 shadow-lg"
+                              className="dropdown-surface absolute right-0 top-full z-40 mt-1.5 w-44"
                             >
                               <button
                                 role="menuitem"

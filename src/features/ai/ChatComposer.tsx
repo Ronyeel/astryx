@@ -52,7 +52,7 @@ export function ChatComposer({
     >
       <div className={`mx-auto w-full ${compact ? '' : 'max-w-3xl'}`}>
         {filePickerOpen && (
-          <div className="mb-2 rounded-lg border border-border-strong bg-card p-2.5">
+          <div className="dropdown-surface mb-2 p-2.5">
             <div className="flex items-center justify-between gap-2">
               <label
                 className="text-[11px] font-medium text-muted-foreground"

@@ -189,7 +189,7 @@ export function AIUsageIndicator({ userId }: AIUsageIndicatorProps) {
             role="dialog"
             aria-label="AI Usage"
             style={{ top: popoverPos.top, left: popoverPos.left }}
-            className="fixed z-50 w-64 max-w-[calc(100vw-1rem)] rounded-lg border border-border-strong bg-card p-3 shadow-2xl"
+            className="dropdown-surface fixed z-50 w-64 max-w-[calc(100vw-1rem)] p-3"
           >
             <p className="text-[11px] font-medium text-muted-foreground">Usage</p>
 

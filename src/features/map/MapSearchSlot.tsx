@@ -76,7 +76,7 @@ export function MapSearchSlot({
         <ul
           role="listbox"
           aria-label="Matching map nodes"
-          className="absolute left-0 right-0 top-full z-50 mt-1 max-h-64 overflow-auto rounded-md border border-border-strong bg-card py-1 shadow-xl"
+          className="dropdown-surface absolute left-0 right-0 top-full z-50 mt-1.5 max-h-64 overflow-auto"
         >
           {quickJumpMatches.map((file) => (
             <li key={file.relativePath}>
@@ -86,7 +86,7 @@ export function MapSearchSlot({
                   event.preventDefault();
                   onSelectQuickJump(file);
                 }}
-                className="flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left text-xs hover:bg-card-subtle"
+                className="flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-white/[0.06]"
               >
                 <span className="flex min-w-0 items-center gap-2">
                   <LanguageIcon
