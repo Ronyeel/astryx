@@ -32,10 +32,18 @@
       "desktop": {
         "schemes": ["astryx"]
       }
+    },
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEI3NzU4QjQ3MzBEMkE0RDEKUldUUnBOSXdSNHQxdDFNanFDKzVNWXdEL09BQkh0US9PeVVkVFlZU054cTJWdCtWSEIrYUlFVkkK",
+      "endpoints": ["https://github.com/Ronyeel/astryx/releases/latest/download/latest.json"],
+      "windows": {
+        "installMode": "passive"
+      }
     }
   },
   "bundle": {
     "active": true,
+    "createUpdaterArtifacts": true,
     "targets": "all",
     "icon": [
       "icons/32x32.png",

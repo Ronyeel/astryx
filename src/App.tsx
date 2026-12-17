@@ -24,6 +24,7 @@ import type { MapFocusContext } from '@/lib/gemini';
 import { getAppInfo, isDesktopRuntime } from '@/lib/tauri';
 import { RefreshIcon, TabIcon } from '@/components/ui/Icons';
 import { ErrorBoundary } from '@/components/ui/ErrorBoundary';
+import { UpdatePrompt } from '@/components/ui/UpdatePrompt';
 import { ProjectOverviewModal } from '@/features/projects/ProjectOverviewModal';
 import { ProjectsView } from '@/features/projects/ProjectsView';
 import brandLogo from '@/assets/brand/astryx-logo.webp';
@@ -748,6 +749,8 @@ export default function App() {
         onRunScan={() => void handleAnalyzeProject(overviewProjectId ?? undefined)}
         onOpenAnalysis={(id) => void handleOpenAnalysis(id)}
       />
+
+      <UpdatePrompt />
     </main>
   );
 }
