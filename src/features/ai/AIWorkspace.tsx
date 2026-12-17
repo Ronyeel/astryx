@@ -1,8 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import brandLogo from '@/assets/brand/astryx-logo.webp';
-import { MinimizeIcon } from '@/components/ui/Icons';
+import { KeyIcon, MinimizeIcon } from '@/components/ui/Icons';
 import { useAiActivity } from '@/lib/ai-activity';
+import {
+  getActiveProviderSummary,
+  getCachedAiProvidersState,
+  listAiProviders,
+  subscribeAiProviders,
+  type AiProvidersState,
+} from '@/lib/ai-providers';
 import type { ScannedFile } from '@/lib/analysis';
 import { searchAnalysisFiles } from '@/lib/analysis';
 import { readErrorMessage } from '@/lib/format';
@@ -21,6 +28,7 @@ import {
   subscribeGoogleAuth,
   supabase,
 } from '@/lib/supabase';
+import { AIProviderModal } from './AIProviderModal';
 import { AISignInCard } from './AISignInCard';
 import { AIUsageIndicator } from './AIUsageIndicator';
 import { ChatComposer } from './ChatComposer';
@@ -88,6 +96,8 @@ export function AIWorkspace({
   const [fileError, setFileError] = useState<string | null>(null);
   const [searchingFiles, setSearchingFiles] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [providersState, setProvidersState] = useState<AiProvidersState>(getCachedAiProvidersState);
+  const [providerModalOpen, setProviderModalOpen] = useState(false);
   const aiActivity = useAiActivity(projectId);
 
   const authTimeoutRef = useRef<number | null>(null);
@@ -150,6 +160,12 @@ export function AIWorkspace({
       }
     }
   }, [mapFocus, mapSelectedPath]);
+
+  useEffect(() => {
+    const unsubscribe = subscribeAiProviders(setProvidersState);
+    void listAiProviders().catch(() => undefined);
+    return unsubscribe;
+  }, []);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
@@ -430,22 +446,32 @@ export function AIWorkspace({
 
   const compact = layout === 'compact';
   const fileSearchId = compact ? 'ai-file-search-compact' : 'ai-file-search-workspace';
+  const activeByokProvider = getActiveProviderSummary(providersState);
 
-  if (!session) {
+  if (!session && !activeByokProvider) {
     return (
-      <AISignInCard
-        compact={compact}
-        authBusy={authBusy}
-        authPending={authPending}
-        authReady={authReady}
-        authEnabled={Boolean(supabase)}
-        authError={authError}
-        manualCallbackUrl={manualCallbackUrl}
-        onManualCallbackUrlChange={setManualCallbackUrl}
-        onSignIn={(provider) => void signIn(provider)}
-        onCancelSignIn={cancelSignIn}
-        onSubmitManualCallback={() => void submitManualCallback()}
-      />
+      <>
+        <AISignInCard
+          compact={compact}
+          authBusy={authBusy}
+          authPending={authPending}
+          authReady={authReady}
+          authEnabled={Boolean(supabase)}
+          authError={authError}
+          manualCallbackUrl={manualCallbackUrl}
+          onManualCallbackUrlChange={setManualCallbackUrl}
+          onSignIn={(provider) => void signIn(provider)}
+          onCancelSignIn={cancelSignIn}
+          onSubmitManualCallback={() => void submitManualCallback()}
+          onOpenApiKeys={() => setProviderModalOpen(true)}
+        />
+        <AIProviderModal
+          open={providerModalOpen}
+          state={providersState}
+          hasSignedInSession={Boolean(session)}
+          onClose={() => setProviderModalOpen(false)}
+        />
+      </>
     );
   }
 
@@ -468,15 +494,36 @@ export function AIWorkspace({
               New chat
             </button>
           )}
-          <AIUsageIndicator userId={session.user.id} />
-          {!compact && (
+          <button
+            className="btn btn-sm btn-secondary inline-flex max-w-36 items-center gap-1.5"
+            type="button"
+            onClick={() => setProviderModalOpen(true)}
+            title={
+              activeByokProvider
+                ? `${activeByokProvider.label} (${activeByokProvider.model})`
+                : 'Configure your own Gemini, ChatGPT, Claude, or custom API key'
+            }
+          >
+            <KeyIcon className="h-3 w-3 shrink-0" />
+            <span className="truncate">
+              {activeByokProvider ? activeByokProvider.label : 'API keys'}
+            </span>
+          </button>
+          {!activeByokProvider && session && <AIUsageIndicator userId={session.user.id} />}
+          {!compact && session && (
             <span className="hidden max-w-44 truncate text-[11px] text-muted-foreground md:inline">
               {session.user.email}
             </span>
           )}
-          <button className="btn btn-sm btn-secondary" type="button" onClick={() => void signOut()}>
-            Sign out
-          </button>
+          {session && (
+            <button
+              className="btn btn-sm btn-secondary"
+              type="button"
+              onClick={() => void signOut()}
+            >
+              Sign out
+            </button>
+          )}
           {!compact && onExitFullscreen && (
             <button
               type="button"
@@ -552,6 +599,13 @@ export function AIWorkspace({
         onSelectFile={selectFile}
         onClearFocusScope={clearFocusScope}
         onSend={() => void sendMessage()}
+      />
+
+      <AIProviderModal
+        open={providerModalOpen}
+        state={providersState}
+        hasSignedInSession={Boolean(session)}
+        onClose={() => setProviderModalOpen(false)}
       />
     </div>
   );

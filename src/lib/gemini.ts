@@ -4,6 +4,7 @@
  */
 import { invoke } from '@tauri-apps/api/core';
 import { publishAiActivity } from '@/lib/ai-activity';
+import { getActiveProviderSummary } from '@/lib/ai-providers';
 import {
   computeAiUsage,
   formatResetCountdown,
@@ -81,16 +82,20 @@ export function clearExplanationCache(): void {
   explanationCache.clear();
 }
 
-function cacheKey(request: {
-  projectId: string;
-  analysisId: string;
-  selectedPath: string | null;
-  selectedFolder?: string | null;
-  focusSummary?: string | null;
-  mode: GeminiMode;
-  question: string;
-}): string {
+function cacheKey(
+  request: {
+    projectId: string;
+    analysisId: string;
+    selectedPath: string | null;
+    selectedFolder?: string | null;
+    focusSummary?: string | null;
+    mode: GeminiMode;
+    question: string;
+  },
+  providerId: string,
+): string {
   return JSON.stringify([
+    providerId,
     request.projectId,
     request.analysisId,
     request.selectedPath ?? '',
@@ -119,7 +124,8 @@ export async function explainCodebase(request: {
   mode: GeminiMode;
   question: string;
 }): Promise<GeminiExplanation> {
-  const key = cacheKey(request);
+  const activeProvider = getActiveProviderSummary();
+  const key = cacheKey(request, activeProvider?.id ?? 'astryx-free-pool');
   const cached = explanationCache.get(key);
   if (cached) {
     // Refresh recency in LRU cache.
@@ -127,7 +133,48 @@ export async function explainCodebase(request: {
     return cached;
   }
 
-  if (!supabase) throw new Error('The ASTRYX AI service is not configured.');
+  if (activeProvider) {
+    publishAiActivity({
+      projectId: request.projectId,
+      analysisId: request.analysisId,
+      active: true,
+      kind: request.selectedPath ? 'read' : 'graph',
+      target: request.selectedPath ?? request.selectedFolder ?? null,
+      lineStart: request.selectedPath ? 1 : null,
+      lineEnd: request.selectedPath ? 160 : null,
+      label: request.selectedPath
+        ? `Scanning ${request.selectedPath}`
+        : request.selectedFolder
+          ? `Inspecting module ${request.selectedFolder}/`
+          : 'Scanning project graph…',
+    });
+
+    try {
+      const result = await invoke<GeminiExplanation>('explain_codebase', {
+        request: {
+          ...request,
+          accessToken: '',
+          supabaseUrl: '',
+          supabasePublishableKey: '',
+        },
+      });
+      storeCachedExplanation(key, result);
+      return result;
+    } finally {
+      publishAiActivity({
+        projectId: request.projectId,
+        analysisId: request.analysisId,
+        active: false,
+        kind: 'done',
+        target: null,
+        label: 'Done',
+      });
+    }
+  }
+
+  if (!supabase) {
+    throw new Error('Sign in with ASTRYX or configure your own AI API key first.');
+  }
 
   const { data, error } = await supabase.auth.getSession();
   if (error) throw error;

@@ -5,6 +5,7 @@
 //! the authenticated Supabase Edge Function proxy, handles bounded read-only
 //! tool calls, and validates every returned citation against real scanned data.
 
+pub mod byok;
 mod client;
 mod context;
 mod tools;
@@ -80,8 +81,11 @@ pub struct ExplainCodebaseRequest {
     pub focus_summary: Option<String>,
     pub mode: String,
     pub question: String,
+    #[serde(default)]
     pub access_token: String,
+    #[serde(default)]
     pub supabase_url: String,
+    #[serde(default)]
     pub supabase_publishable_key: String,
 }
 
@@ -175,13 +179,19 @@ async fn explain_codebase_inner(
         return Err("Select a file before requesting a file explanation.".to_owned());
     }
 
-    let endpoint = supabase_function_url(&supabase_url)?;
-    if access_token.is_empty() || access_token.len() > 8_192 {
-        return Err("Sign in with Google before requesting an explanation.".to_owned());
-    }
-    if supabase_publishable_key.is_empty() || supabase_publishable_key.len() > 512 {
-        return Err("The ASTRYX AI service is not configured.".to_owned());
-    }
+    let active_byok = crate::ai_providers::load_active_provider(app)?;
+    let endpoint = if active_byok.is_none() {
+        let endpoint = supabase_function_url(&supabase_url)?;
+        if access_token.is_empty() || access_token.len() > 8_192 {
+            return Err("Sign in with Google or configure your own AI API key first.".to_owned());
+        }
+        if supabase_publishable_key.is_empty() || supabase_publishable_key.len() > 512 {
+            return Err("The ASTRYX AI service is not configured.".to_owned());
+        }
+        Some(endpoint)
+    } else {
+        None
+    };
 
     let project = project_store::get_validated(&state.database, &project_id)
         .await
@@ -347,6 +357,29 @@ async fn explain_codebase_inner(
         &context,
     );
 
+    if let Some(provider) = active_byok {
+        emit_ai_activity(
+            app,
+            &project_id,
+            &analysis_id,
+            true,
+            "think",
+            Some(provider.model.as_str()),
+            None,
+            format!("Synthesizing with {}…", provider.label),
+        );
+        let (draft, model_label) =
+            byok::explain_with_provider(&state.http_client, &provider, &prompt).await?;
+        return Ok(finalize_explanation(
+            draft,
+            model_label,
+            None,
+            &valid_paths,
+            &valid_citations,
+        ));
+    }
+
+    let endpoint = endpoint.ok_or_else(|| "The ASTRYX AI service is not configured.".to_owned())?;
     let mut last_error = String::new();
     for initial_model in CLIENT_FALLBACK_ATTEMPTS {
         let mut round_ctx = RunContext {

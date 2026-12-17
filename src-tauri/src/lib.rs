@@ -4,6 +4,7 @@
 //! local SQLite persistence, repository analysis commands, syntax highlighting,
 //! loopback OAuth sign-in, and the read-only Gemini explanation pipeline.
 
+mod ai_providers;
 mod analysis_commands;
 mod analysis_control;
 mod analysis_store;
@@ -124,6 +125,11 @@ pub fn run() {
             analysis_commands::list_analysis_files,
             analysis_commands::get_analysis_source,
             dead_code::get_dead_code_report,
+            ai_providers::list_ai_providers,
+            ai_providers::save_ai_provider,
+            ai_providers::delete_ai_provider,
+            ai_providers::set_active_ai_provider,
+            ai_providers::test_ai_provider,
             gemini::explain_codebase,
             github::github_list_repos,
             github::import_github_repo,

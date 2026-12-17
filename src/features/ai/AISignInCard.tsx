@@ -1,4 +1,5 @@
 import brandLogo from '@/assets/brand/astryx-logo.webp';
+import { KeyIcon } from '@/components/ui/Icons';
 
 type AISignInCardProps = {
   compact: boolean;
@@ -12,6 +13,7 @@ type AISignInCardProps = {
   onSignIn: (provider: 'google' | 'github') => void;
   onCancelSignIn: () => void;
   onSubmitManualCallback: () => void;
+  onOpenApiKeys: () => void;
 };
 
 export function AISignInCard({
@@ -26,6 +28,7 @@ export function AISignInCard({
   onSignIn,
   onCancelSignIn,
   onSubmitManualCallback,
+  onOpenApiKeys,
 }: AISignInCardProps) {
   const disabled = authBusy || authPending || !authReady || !authEnabled;
 
@@ -96,6 +99,19 @@ export function AISignInCard({
             {authError}
           </p>
         )}
+        <div className="mt-5 border-t border-border pt-4">
+          <p className="text-xs text-muted-foreground">
+            Prefer your own Gemini, ChatGPT, Claude, OpenRouter, or local model key?
+          </p>
+          <button
+            className="btn btn-secondary mt-2.5 inline-flex items-center gap-1.5"
+            type="button"
+            onClick={onOpenApiKeys}
+          >
+            <KeyIcon className="h-3.5 w-3.5" />
+            <span>Use your own API key</span>
+          </button>
+        </div>
       </section>
     </div>
   );
