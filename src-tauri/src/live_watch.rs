@@ -1,29 +1,32 @@
-//! Real-time project file watcher and read-only pre-commit (`git`) change reader.
+//! Real-time project file watcher and bounded read-only pre-commit (`git`) reader.
 //!
-//! Watches the active project's working tree with a lightweight, zero-dependency
-//! metadata poller (skipping build/vendor directories) and emits debounced
-//! `project://files-changed` events so the Code Inspector, Map, and AI stay in
-//! sync as the user edits in VS Code or another editor.
+//! Uses OS-native filesystem notifications (`notify`: inotify / FSEvents /
+//! ReadDirectoryChangesW) with automatic fallback to a lightweight metadata
+//! poller if OS watch limits are exceeded, and enforces a strict 2.5s timeout
+//! on `git status` / `git diff` subprocesses.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs,
+    io::Read,
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
     sync::{
         atomic::{AtomicU64, Ordering},
-        Arc,
+        mpsc, Arc,
     },
-    time::{Duration, UNIX_EPOCH},
+    time::{Duration, Instant, UNIX_EPOCH},
 };
 
+use notify::{EventKind, RecursiveMode, Watcher};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
 
 use crate::{project_store, AppState};
 
-const POLL_INTERVAL: Duration = Duration::from_millis(1_500);
-const DEBOUNCE_DELAY: Duration = Duration::from_millis(450);
+const FALLBACK_POLL_INTERVAL: Duration = Duration::from_millis(2_000);
+const DEBOUNCE_DELAY: Duration = Duration::from_millis(400);
+const GIT_TIMEOUT: Duration = Duration::from_millis(2_500);
 const MAX_WATCHED_FILES: usize = 12_000;
 const MAX_WATCH_DEPTH: usize = 16;
 const MAX_DIFF_CHARS: usize = 6_000;
@@ -104,43 +107,145 @@ pub async fn watch_project(
     std::thread::Builder::new()
         .name("astryx-live-watch".to_owned())
         .spawn(move || {
-            let mut baseline = snapshot_source_tree(&root);
-            while generation.load(Ordering::SeqCst) == next_gen {
-                std::thread::sleep(POLL_INTERVAL);
-                if generation.load(Ordering::SeqCst) != next_gen {
-                    break;
-                }
-                let current = snapshot_source_tree(&root);
-                let mut changed = diff_snapshots(&baseline, &current);
-                if changed.is_empty() {
-                    continue;
-                }
-
-                // Short debounce to coalesce multi-file saves / formatter writes.
-                std::thread::sleep(DEBOUNCE_DELAY);
-                if generation.load(Ordering::SeqCst) != next_gen {
-                    break;
-                }
-                let settled = snapshot_source_tree(&root);
-                let settled_changed = diff_snapshots(&baseline, &settled);
-                if !settled_changed.is_empty() {
-                    changed = settled_changed;
-                }
-                baseline = settled;
-
-                changed.truncate(50);
-                let _ = app.emit(
-                    "project://files-changed",
-                    ProjectFilesChangedEvent {
-                        project_id: project_id.clone(),
-                        changed_paths: changed,
-                    },
-                );
+            if !run_os_event_watcher(&app, &project_id, &root, &generation, next_gen) {
+                tracing::debug!("Falling back to metadata polling watcher");
+                run_polling_watcher(&app, &project_id, &root, &generation, next_gen);
             }
         })
         .map_err(|_| "Could not start live file watcher.".to_owned())?;
 
     Ok(())
+}
+
+fn run_os_event_watcher(
+    app: &AppHandle,
+    project_id: &str,
+    root: &Path,
+    generation: &Arc<AtomicU64>,
+    expected_gen: u64,
+) -> bool {
+    let (tx, rx) = mpsc::channel::<notify::Result<notify::Event>>();
+    let Ok(mut watcher) = notify::recommended_watcher(move |res| {
+        let _ = tx.send(res);
+    }) else {
+        return false;
+    };
+
+    if watcher.watch(root, RecursiveMode::Recursive).is_err() {
+        return false;
+    }
+
+    let mut pending: HashSet<String> = HashSet::new();
+    let mut deadline: Option<Instant> = None;
+
+    while generation.load(Ordering::SeqCst) == expected_gen {
+        let timeout = match deadline {
+            Some(dl) => dl
+                .saturating_duration_since(Instant::now())
+                .min(Duration::from_millis(250)),
+            None => Duration::from_millis(500),
+        };
+
+        match rx.recv_timeout(timeout) {
+            Ok(Ok(event)) => {
+                if matches!(
+                    event.kind,
+                    EventKind::Create(_) | EventKind::Modify(_) | EventKind::Remove(_)
+                ) {
+                    for path in event.paths {
+                        if let Some(rel) = normalize_watched_path(root, &path) {
+                            pending.insert(rel);
+                        }
+                    }
+                    if !pending.is_empty() {
+                        deadline = Some(Instant::now() + DEBOUNCE_DELAY);
+                    }
+                }
+            }
+            Ok(Err(_)) => {}
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+
+        if let Some(dl) = deadline {
+            if Instant::now() >= dl && !pending.is_empty() {
+                let mut changed: Vec<String> = pending.drain().collect();
+                changed.sort();
+                changed.truncate(50);
+                deadline = None;
+                let _ = app.emit(
+                    "project://files-changed",
+                    ProjectFilesChangedEvent {
+                        project_id: project_id.to_owned(),
+                        changed_paths: changed,
+                    },
+                );
+            }
+        }
+    }
+
+    true
+}
+
+fn normalize_watched_path(root: &Path, path: &Path) -> Option<String> {
+    let rel = path.strip_prefix(root).ok()?;
+    for component in rel.components() {
+        let name = component.as_os_str().to_string_lossy();
+        if IGNORED_DIRS.iter().any(|ignored| *ignored == name) {
+            return None;
+        }
+    }
+    let ext_ok = rel
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| {
+            SUPPORTED_EXTENSIONS
+                .iter()
+                .any(|allowed| allowed.eq_ignore_ascii_case(ext))
+        });
+    if !ext_ok {
+        return None;
+    }
+    Some(rel.to_string_lossy().replace('\\', "/"))
+}
+
+fn run_polling_watcher(
+    app: &AppHandle,
+    project_id: &str,
+    root: &Path,
+    generation: &Arc<AtomicU64>,
+    expected_gen: u64,
+) {
+    let mut baseline = snapshot_source_tree(root);
+    while generation.load(Ordering::SeqCst) == expected_gen {
+        std::thread::sleep(FALLBACK_POLL_INTERVAL);
+        if generation.load(Ordering::SeqCst) != expected_gen {
+            break;
+        }
+        let current = snapshot_source_tree(root);
+        let mut changed = diff_snapshots(&baseline, &current);
+        if changed.is_empty() {
+            continue;
+        }
+        std::thread::sleep(DEBOUNCE_DELAY);
+        if generation.load(Ordering::SeqCst) != expected_gen {
+            break;
+        }
+        let settled = snapshot_source_tree(root);
+        let settled_changed = diff_snapshots(&baseline, &settled);
+        if !settled_changed.is_empty() {
+            changed = settled_changed;
+        }
+        baseline = settled;
+        changed.truncate(50);
+        let _ = app.emit(
+            "project://files-changed",
+            ProjectFilesChangedEvent {
+                project_id: project_id.to_owned(),
+                changed_paths: changed,
+            },
+        );
+    }
 }
 
 type FileFingerprint = (u64, u128);
@@ -181,17 +286,9 @@ fn walk_tree(root: &Path, dir: &Path, depth: usize, out: &mut HashMap<String, Fi
             continue;
         }
         let path = entry.path();
-        let ext_ok = path
-            .extension()
-            .and_then(|ext| ext.to_str())
-            .is_some_and(|ext| {
-                SUPPORTED_EXTENSIONS
-                    .iter()
-                    .any(|allowed| allowed.eq_ignore_ascii_case(ext))
-            });
-        if !ext_ok {
+        let Some(normalized) = normalize_watched_path(root, &path) else {
             continue;
-        }
+        };
         let Ok(meta) = entry.metadata() else {
             continue;
         };
@@ -201,10 +298,7 @@ fn walk_tree(root: &Path, dir: &Path, depth: usize, out: &mut HashMap<String, Fi
             .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
             .map(|d| d.as_nanos())
             .unwrap_or(0);
-        if let Ok(rel) = path.strip_prefix(root) {
-            let normalized = rel.to_string_lossy().replace('\\', "/");
-            out.insert(normalized, (meta.len(), modified_ns));
-        }
+        out.insert(normalized, (meta.len(), modified_ns));
     }
 }
 
@@ -227,20 +321,67 @@ fn diff_snapshots(
     changed
 }
 
+/// Runs a read-only `git` command with a strict timeout so huge repos never block AI calls.
+fn run_git_with_timeout(root: &Path, args: &[&str], timeout: Duration) -> Option<String> {
+    let mut child = Command::new("git")
+        .current_dir(root)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+
+    let mut stdout = child.stdout.take()?;
+    let reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = stdout
+            .by_ref()
+            .take((MAX_DIFF_CHARS * 4) as u64)
+            .read_to_end(&mut buf);
+        buf
+    });
+
+    let started = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                let bytes = reader.join().ok()?;
+                return status
+                    .success()
+                    .then(|| String::from_utf8_lossy(&bytes).into_owned());
+            }
+            Ok(None) => {
+                if started.elapsed() >= timeout {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    let _ = reader.join();
+                    return None;
+                }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = reader.join();
+                return None;
+            }
+        }
+    }
+}
+
 /// Reads staged, unstaged, and untracked working-tree changes via `git`
-/// (strictly read-only, bounded, and gracefully returns empty for non-git folders).
+/// (strictly read-only, bounded by `GIT_TIMEOUT`, and gracefully empty for non-git folders).
 pub fn read_uncommitted_changes(project_root: &str) -> UncommittedChanges {
     let root = Path::new(project_root);
-    let status_out = match Command::new("git")
-        .current_dir(root)
-        .args(["--no-pager", "status", "--porcelain=v1", "-uall"])
-        .output()
-    {
-        Ok(out) if out.status.success() => out,
-        _ => return UncommittedChanges::default(),
+    let Some(status_text) = run_git_with_timeout(
+        root,
+        &["--no-pager", "status", "--porcelain=v1", "-uall"],
+        GIT_TIMEOUT,
+    ) else {
+        return UncommittedChanges::default();
     };
 
-    let status_text = String::from_utf8_lossy(&status_out.stdout);
     let mut status_lines = Vec::new();
     let mut changed_files = Vec::new();
 
@@ -269,11 +410,9 @@ pub fn read_uncommitted_changes(project_root: &str) -> UncommittedChanges {
         return UncommittedChanges::default();
     }
 
-    // Prefer diff against HEAD (includes both staged and unstaged changes);
-    // fall back to `git diff` for brand-new repos with no commits yet.
-    let diff_out = Command::new("git")
-        .current_dir(root)
-        .args([
+    let diff_text = run_git_with_timeout(
+        root,
+        &[
             "--no-pager",
             "diff",
             "HEAD",
@@ -285,23 +424,20 @@ pub fn read_uncommitted_changes(project_root: &str) -> UncommittedChanges {
             ":!package-lock.json",
             ":!yarn.lock",
             ":!Cargo.lock",
-        ])
-        .output()
-        .ok()
-        .filter(|out| out.status.success())
-        .or_else(|| {
-            Command::new("git")
-                .current_dir(root)
-                .args(["--no-pager", "diff", "--unified=2", "--no-color"])
-                .output()
-                .ok()
-                .filter(|out| out.status.success())
-        });
+        ],
+        GIT_TIMEOUT,
+    )
+    .or_else(|| {
+        run_git_with_timeout(
+            root,
+            &["--no-pager", "diff", "--unified=2", "--no-color"],
+            GIT_TIMEOUT,
+        )
+    });
 
     let mut diff_excerpt = String::new();
     let mut diff_truncated = false;
-    if let Some(out) = diff_out {
-        let raw = String::from_utf8_lossy(&out.stdout);
+    if let Some(raw) = diff_text {
         for (count, ch) in raw.chars().enumerate() {
             if count >= MAX_DIFF_CHARS {
                 diff_truncated = true;
@@ -335,8 +471,9 @@ fn is_noisy_diff_path(path: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
+    use std::path::Path;
 
-    use super::{diff_snapshots, is_noisy_diff_path};
+    use super::{diff_snapshots, is_noisy_diff_path, normalize_watched_path};
 
     #[test]
     fn detects_added_modified_and_removed_files() {
@@ -360,5 +497,22 @@ mod tests {
         assert!(is_noisy_diff_path("src-tauri/Cargo.lock"));
         assert!(is_noisy_diff_path("assets/logo.webp"));
         assert!(!is_noisy_diff_path("src/App.tsx"));
+    }
+
+    #[test]
+    fn normalizes_and_filters_watched_source_paths() {
+        let root = Path::new("/repo");
+        assert_eq!(
+            normalize_watched_path(root, Path::new("/repo/src/App.tsx")).as_deref(),
+            Some("src/App.tsx")
+        );
+        assert_eq!(
+            normalize_watched_path(root, Path::new("/repo/node_modules/pkg/index.js")),
+            None
+        );
+        assert_eq!(
+            normalize_watched_path(root, Path::new("/repo/README.md")),
+            None
+        );
     }
 }
