@@ -335,7 +335,7 @@ pub async fn trace_execution_paths(
 
 type NodeKey = (String, String);
 
-fn compute_execution_paths(
+pub(crate) fn compute_execution_paths(
     edges: &[CallEdgeRecord],
     from_path: &str,
     from_symbol: Option<&str>,

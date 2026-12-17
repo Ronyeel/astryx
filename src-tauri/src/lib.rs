@@ -18,6 +18,7 @@ mod github;
 mod highlighter;
 mod live_watch;
 mod logging;
+pub mod mcp;
 mod oauth_callback;
 mod path_guard;
 mod project_store;
