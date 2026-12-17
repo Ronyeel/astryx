@@ -54,6 +54,9 @@ if (-not $InstallerAsset) {
 if (-not $InstallerAsset) {
   $InstallerAsset = $Assets | Where-Object { $_.name -match '\.msi$' } | Select-Object -First 1
 }
+if (-not $InstallerAsset) {
+  $InstallerAsset = $Assets | Where-Object { $_.name -match '\.exe$' -and $_.name -notmatch '\.sig$' } | Select-Object -First 1
+}
 
 if (-not $InstallerAsset) {
   Write-Error "Could not find a Windows installer (.exe or .msi) in release $($Release.tag_name)."
