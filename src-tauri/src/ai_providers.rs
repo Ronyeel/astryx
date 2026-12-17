@@ -1,8 +1,9 @@
 //! Local-only BYOK (Bring Your Own Key) AI provider store for ASTRYX.
 //!
-//! Stores user-configured Gemini, OpenAI (ChatGPT), Anthropic (Claude),
-//! OpenRouter, and OpenAI-compatible custom providers in a user-private
-//! JSON file (`0o600` on Unix) inside the app local data directory.
+//! Stores provider metadata in `<app_local_data_dir>/ai_providers.json` and
+//! persists raw API keys in the OS keyring (Linux Secret Service, macOS
+//! Keychain, Windows Credential Manager) via `keyring`. Automatically migrates
+//! any legacy plaintext keys into the OS keyring and scrubs them from JSON.
 //! Raw API keys are never returned across IPC to the frontend.
 
 use std::{
@@ -18,6 +19,7 @@ use uuid::Uuid;
 
 use crate::{gemini::byok, AppState};
 
+const KEYRING_SERVICE: &str = "dev.astryx.desktop";
 const PROVIDERS_FILENAME: &str = "ai_providers.json";
 const MAX_PROVIDERS: usize = 20;
 const MAX_LABEL_CHARS: usize = 64;
@@ -58,24 +60,42 @@ impl AiProviderKind {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+/// Runtime provider record with resolved secret key (kept strictly inside Rust).
+#[derive(Clone, Debug)]
 pub struct AiProviderRecord {
-    pub id: String,
     pub label: String,
     pub kind: AiProviderKind,
     pub model: String,
-    #[serde(default)]
     pub base_url: Option<String>,
-    #[serde(default)]
     pub api_key: String,
+}
+
+/// On-disk metadata record. `api_key` is omitted whenever stored in OS keyring.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct StoredProviderMeta {
+    id: String,
+    label: String,
+    kind: AiProviderKind,
+    model: String,
+    #[serde(default)]
+    base_url: Option<String>,
+    #[serde(default)]
+    has_api_key: bool,
+    #[serde(default)]
+    api_key_hint: Option<String>,
+    #[serde(default)]
+    stored_in_keyring: bool,
+    /// Legacy or headless-fallback field; always cleared once stored in OS keyring.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    api_key: String,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct StoredProviders {
     active_provider_id: Option<String>,
-    providers: Vec<AiProviderRecord>,
+    providers: Vec<StoredProviderMeta>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -110,6 +130,42 @@ pub struct SaveAiProviderInput {
     pub set_active: bool,
 }
 
+fn keyring_entry(provider_id: &str) -> Result<keyring::Entry, String> {
+    keyring::Entry::new(KEYRING_SERVICE, &format!("ai-provider:{provider_id}"))
+        .map_err(|_| "Could not access OS keyring entry.".to_owned())
+}
+
+fn save_secret_to_keyring(provider_id: &str, secret: &str) -> bool {
+    if secret.trim().is_empty() {
+        delete_secret_from_keyring(provider_id);
+        return true;
+    }
+    match keyring_entry(provider_id).and_then(|entry| {
+        entry
+            .set_password(secret)
+            .map_err(|error| error.to_string())
+    }) {
+        Ok(()) => true,
+        Err(error) => {
+            tracing::warn!(%error, "OS keyring unavailable; falling back to 0600 local storage");
+            false
+        }
+    }
+}
+
+fn read_secret_from_keyring(provider_id: &str) -> Option<String> {
+    keyring_entry(provider_id)
+        .ok()
+        .and_then(|entry| entry.get_password().ok())
+        .filter(|value| !value.trim().is_empty())
+}
+
+fn delete_secret_from_keyring(provider_id: &str) {
+    if let Ok(entry) = keyring_entry(provider_id) {
+        let _ = entry.delete_credential();
+    }
+}
+
 fn mask_api_key(key: &str) -> Option<String> {
     let trimmed = key.trim();
     if trimmed.is_empty() {
@@ -131,16 +187,21 @@ fn mask_api_key(key: &str) -> Option<String> {
     Some(format!("{prefix}…{suffix}"))
 }
 
-impl From<&AiProviderRecord> for AiProviderSummary {
-    fn from(record: &AiProviderRecord) -> Self {
+impl From<&StoredProviderMeta> for AiProviderSummary {
+    fn from(meta: &StoredProviderMeta) -> Self {
+        let has_api_key = meta.has_api_key || !meta.api_key.trim().is_empty();
+        let api_key_hint = meta
+            .api_key_hint
+            .clone()
+            .or_else(|| mask_api_key(&meta.api_key));
         Self {
-            id: record.id.clone(),
-            label: record.label.clone(),
-            kind: record.kind,
-            model: record.model.clone(),
-            base_url: record.base_url.clone(),
-            has_api_key: !record.api_key.trim().is_empty(),
-            api_key_hint: mask_api_key(&record.api_key),
+            id: meta.id.clone(),
+            label: meta.label.clone(),
+            kind: meta.kind,
+            model: meta.model.clone(),
+            base_url: meta.base_url.clone(),
+            has_api_key,
+            api_key_hint,
         }
     }
 }
@@ -159,6 +220,23 @@ impl StoredProviders {
     }
 }
 
+fn resolve_record(meta: &StoredProviderMeta) -> AiProviderRecord {
+    let api_key = if meta.stored_in_keyring {
+        read_secret_from_keyring(&meta.id).unwrap_or_else(|| meta.api_key.clone())
+    } else if !meta.api_key.is_empty() {
+        meta.api_key.clone()
+    } else {
+        read_secret_from_keyring(&meta.id).unwrap_or_default()
+    };
+    AiProviderRecord {
+        label: meta.label.clone(),
+        kind: meta.kind,
+        model: meta.model.clone(),
+        base_url: meta.base_url.clone(),
+        api_key,
+    }
+}
+
 fn store_path(app: &AppHandle) -> Result<PathBuf, String> {
     let dir = app
         .path()
@@ -173,8 +251,28 @@ fn read_store_from_path(path: &Path) -> Result<StoredProviders, String> {
     }
     let raw = fs::read_to_string(path)
         .map_err(|_| "Could not read saved AI provider settings.".to_owned())?;
-    serde_json::from_str::<StoredProviders>(&raw)
-        .map_err(|_| "Saved AI provider settings could not be parsed.".to_owned())
+    let mut store = serde_json::from_str::<StoredProviders>(&raw)
+        .map_err(|_| "Saved AI provider settings could not be parsed.".to_owned())?;
+
+    // Transparently migrate any legacy plaintext keys into the OS keyring.
+    let mut migrated = false;
+    for provider in &mut store.providers {
+        if !provider.api_key.trim().is_empty()
+            && !provider.stored_in_keyring
+            && save_secret_to_keyring(&provider.id, &provider.api_key)
+        {
+            provider.has_api_key = true;
+            provider.api_key_hint = mask_api_key(&provider.api_key);
+            provider.stored_in_keyring = true;
+            provider.api_key.clear();
+            migrated = true;
+        }
+    }
+    if migrated {
+        let _ = write_store_to_path(path, &store);
+    }
+
+    Ok(store)
 }
 
 fn write_store_to_path(path: &Path, store: &StoredProviders) -> Result<(), String> {
@@ -276,8 +374,9 @@ pub fn load_active_provider(app: &AppHandle) -> Result<Option<AiProviderRecord>,
     };
     Ok(store
         .providers
-        .into_iter()
-        .find(|item| item.id == active_id))
+        .iter()
+        .find(|item| item.id == active_id)
+        .map(resolve_record))
 }
 
 #[tauri::command]
@@ -341,10 +440,11 @@ pub fn save_ai_provider(
         }
     }
 
+    let existing_record = existing_index.map(|idx| resolve_record(&store.providers[idx]));
     let final_key = if let Some(key) = incoming_key {
         key.to_owned()
-    } else if let Some(idx) = existing_index {
-        store.providers[idx].api_key.clone()
+    } else if let Some(existing) = existing_record {
+        existing.api_key
     } else {
         String::new()
     };
@@ -356,31 +456,42 @@ pub fn save_ai_provider(
     }
 
     let provider_id = if let Some(idx) = existing_index {
-        let id = store.providers[idx].id.clone();
-        store.providers[idx] = AiProviderRecord {
-            id: id.clone(),
-            label,
-            kind: input.kind,
-            model,
-            base_url,
-            api_key: final_key,
-        };
-        id
+        store.providers[idx].id.clone()
     } else {
         if store.providers.len() >= MAX_PROVIDERS {
             return Err("You can save up to 20 AI provider profiles.".to_owned());
         }
-        let id = Uuid::new_v4().to_string();
-        store.providers.push(AiProviderRecord {
-            id: id.clone(),
-            label,
-            kind: input.kind,
-            model,
-            base_url,
-            api_key: final_key,
-        });
-        id
+        Uuid::new_v4().to_string()
     };
+
+    let stored_in_keyring = if final_key.is_empty() {
+        delete_secret_from_keyring(&provider_id);
+        false
+    } else {
+        save_secret_to_keyring(&provider_id, &final_key)
+    };
+
+    let meta = StoredProviderMeta {
+        id: provider_id.clone(),
+        label,
+        kind: input.kind,
+        model,
+        base_url,
+        has_api_key: !final_key.is_empty(),
+        api_key_hint: mask_api_key(&final_key),
+        stored_in_keyring,
+        api_key: if stored_in_keyring {
+            String::new()
+        } else {
+            final_key
+        },
+    };
+
+    if let Some(idx) = existing_index {
+        store.providers[idx] = meta;
+    } else {
+        store.providers.push(meta);
+    }
 
     if input.set_active {
         store.active_provider_id = Some(provider_id);
@@ -397,6 +508,7 @@ pub fn delete_ai_provider(app: AppHandle, id: String) -> Result<AiProvidersState
         .map_err(|_| "AI provider store lock error.".to_owned())?;
     let path = store_path(&app)?;
     let mut store = read_store_from_path(&path)?;
+    delete_secret_from_keyring(&id);
     store.providers.retain(|item| item.id != id);
     if store.active_provider_id.as_deref() == Some(id.as_str()) {
         store.active_provider_id = None;
@@ -442,8 +554,9 @@ pub async fn test_ai_provider(
         let store = read_store_from_path(&path)?;
         store
             .providers
-            .into_iter()
+            .iter()
             .find(|item| item.id == id)
+            .map(resolve_record)
             .ok_or_else(|| "The selected AI provider was not found.".to_owned())?
     };
 
