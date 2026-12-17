@@ -9,6 +9,7 @@ mod analysis_commands;
 mod analysis_control;
 mod analysis_store;
 mod call_graph;
+mod chat_store;
 mod commands;
 mod database;
 mod dead_code;
@@ -133,6 +134,9 @@ pub fn run() {
             call_graph::get_file_call_graph,
             call_graph::search_analysis_symbols,
             call_graph::trace_execution_paths,
+            chat_store::get_chat_thread,
+            chat_store::save_chat_thread,
+            chat_store::clear_chat_thread,
             ai_providers::list_ai_providers,
             ai_providers::save_ai_provider,
             ai_providers::delete_ai_provider,

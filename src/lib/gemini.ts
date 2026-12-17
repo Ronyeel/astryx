@@ -82,6 +82,18 @@ export function clearExplanationCache(): void {
   explanationCache.clear();
 }
 
+export function getPersistedChatThread<T>(projectId: string): Promise<T[]> {
+  return invoke<T[]>('get_chat_thread', { projectId });
+}
+
+export function savePersistedChatThread<T>(projectId: string, messages: T[]): Promise<void> {
+  return invoke<void>('save_chat_thread', { projectId, messages });
+}
+
+export function clearPersistedChatThread(projectId: string): Promise<void> {
+  return invoke<void>('clear_chat_thread', { projectId });
+}
+
 function cacheKey(
   request: {
     projectId: string;

@@ -15,11 +15,15 @@ import { searchAnalysisFiles } from '@/lib/analysis';
 import { readErrorMessage } from '@/lib/format';
 import {
   clearExplanationCache,
+  clearPersistedChatThread,
   describeMapFocus,
   explainCodebase,
+  getPersistedChatThread,
+  savePersistedChatThread,
   type GeminiMode,
   type MapFocusContext,
 } from '@/lib/gemini';
+import { isDesktopRuntime } from '@/lib/tauri';
 import {
   clearGitHubAccessToken,
   handleGoogleAuthUrl,
@@ -116,10 +120,13 @@ export function AIWorkspace({
     }
   }
 
+  const hydratedProjectRef = useRef<string | null>(null);
+
   useEffect(() => {
     askRequestIdRef.current += 1;
     const key = threadKey(projectId, analysisId);
-    setMessages(threadStore.get(key) ?? []);
+    const cached = threadStore.get(key);
+    setMessages(cached ?? []);
     const savedDraft = draftStore.get(key);
     setQuestion(savedDraft?.question ?? '');
     const initialPath = mapFocusRef.current?.selectedPath ?? mapSelectedPathRef.current ?? null;
@@ -132,10 +139,37 @@ export function AIWorkspace({
     setFileError(null);
     setLoading(false);
     setMode(savedDraft?.mode ?? 'auto');
+
+    let active = true;
+    hydratedProjectRef.current = null;
+    if (isDesktopRuntime()) {
+      void getPersistedChatThread<ChatMessage>(projectId)
+        .then((persisted) => {
+          if (!active) return;
+          hydratedProjectRef.current = projectId;
+          if (!cached && persisted.length > 0) {
+            threadStore.set(key, persisted);
+            setMessages(persisted);
+          }
+        })
+        .catch(() => {
+          if (active) hydratedProjectRef.current = projectId;
+        });
+    } else {
+      hydratedProjectRef.current = projectId;
+    }
+    return () => {
+      active = false;
+    };
   }, [analysisId, projectId]);
 
   useEffect(() => {
     threadStore.set(threadKey(projectId, analysisId), messages);
+    if (!isDesktopRuntime() || hydratedProjectRef.current !== projectId) return;
+    const timer = window.setTimeout(() => {
+      void savePersistedChatThread(projectId, messages).catch(() => undefined);
+    }, 250);
+    return () => window.clearTimeout(timer);
   }, [analysisId, messages, projectId]);
 
   useEffect(() => {
@@ -417,6 +451,9 @@ export function AIWorkspace({
     setLoading(false);
     setMessages([]);
     setQuestion('');
+    if (isDesktopRuntime()) {
+      void clearPersistedChatThread(projectId).catch(() => undefined);
+    }
     questionInputRef.current?.focus();
   }
 
