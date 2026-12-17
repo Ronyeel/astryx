@@ -283,6 +283,25 @@ pub async fn save(
         }
     }
 
+    for batch in report.calls.chunks(BATCH_SIZE) {
+        let mut query = QueryBuilder::<Sqlite>::new(
+            "INSERT INTO analysis_calls (analysis_id, caller_path, caller_symbol, callee_path, callee_symbol, line) ",
+        );
+        query.push_values(batch, |mut row, call| {
+            row.push_bind(&id)
+                .push_bind(&call.caller_path)
+                .push_bind(&call.caller_symbol)
+                .push_bind(&call.callee_path)
+                .push_bind(&call.callee_symbol)
+                .push_bind(to_i64(call.line));
+        });
+        query
+            .build()
+            .execute(&mut *transaction)
+            .await
+            .map_err(|error| CommandError::database("save_analysis_calls", error))?;
+    }
+
     transaction
         .commit()
         .await

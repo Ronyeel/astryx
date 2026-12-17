@@ -10,6 +10,7 @@ import type {
 } from '@/lib/analysis';
 import { formatBytes } from '@/lib/format';
 import type { MapFocusContext } from '@/lib/gemini';
+import { CallGraphPanel } from './CallGraphPanel';
 import { CodeInspector, MapCount, RelationshipList } from './CodeInspector';
 import { DeadCodePanel } from './DeadCodePanel';
 import type { RefactorImpactReport } from './graph-model';
@@ -317,6 +318,14 @@ export function DetailsSidePanel({
                 </p>
               )}
             </section>
+            {selected && (
+              <CallGraphPanel
+                projectId={projectId}
+                analysisId={analysisId}
+                selectedPath={selected.relativePath}
+                onSelectLocation={onSelectDeadCodeLocation}
+              />
+            )}
             {refactorImpact && (
               <RefactorImpactPanel
                 report={refactorImpact}

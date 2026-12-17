@@ -394,12 +394,21 @@ async fn explain_codebase_inner(
         }
     }
 
+    let symbol_calls = if let Some(path) = selected_path.as_deref() {
+        crate::call_graph::calls_for_file(&state.database, &analysis_id, path, 40)
+            .await
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+
     let (context, mut valid_paths, mut valid_citations) = make_context(
         &graph,
         &symbols,
         &cycles,
         &source_excerpts,
         &uncommitted,
+        &symbol_calls,
         selected_path.as_deref(),
         selected_folder.as_deref(),
         focus_summary.as_deref(),

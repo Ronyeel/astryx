@@ -250,3 +250,99 @@ export function getAnalysisSource(
 export function getDeadCodeReport(projectId: string, analysisId: string): Promise<DeadCodeReport> {
   return invoke<DeadCodeReport>('get_dead_code_report', { projectId, analysisId });
 }
+
+export interface CallEdgeRecord {
+  callerPath: string;
+  callerSymbol: string;
+  calleePath: string;
+  calleeSymbol: string;
+  line: number;
+}
+
+export interface FileSymbolCallSummary {
+  name: string;
+  kind: string;
+  startLine: number;
+  endLine: number;
+  exported: boolean;
+  callerCount: number;
+  calleeCount: number;
+}
+
+export interface FileCallGraph {
+  relativePath: string;
+  symbols: FileSymbolCallSummary[];
+  incoming: CallEdgeRecord[];
+  outgoing: CallEdgeRecord[];
+}
+
+export interface SymbolSearchMatch {
+  relativePath: string;
+  name: string;
+  kind: string;
+  startLine: number;
+  exported: boolean;
+}
+
+export interface TraceStep {
+  path: string;
+  symbol: string;
+  line: number | null;
+}
+
+export interface ExecutionPath {
+  direction: 'trace' | 'downstream' | 'upstream';
+  steps: TraceStep[];
+}
+
+export interface ExecutionTraceReport {
+  fromPath: string;
+  fromSymbol: string | null;
+  toPath: string | null;
+  toSymbol: string | null;
+  paths: ExecutionPath[];
+}
+
+export function getFileCallGraph(
+  projectId: string,
+  analysisId: string,
+  relativePath: string,
+): Promise<FileCallGraph> {
+  return invoke<FileCallGraph>('get_file_call_graph', {
+    projectId,
+    analysisId,
+    relativePath,
+  });
+}
+
+export function searchAnalysisSymbols(
+  projectId: string,
+  analysisId: string,
+  query: string,
+): Promise<SymbolSearchMatch[]> {
+  return invoke<SymbolSearchMatch[]>('search_analysis_symbols', {
+    projectId,
+    analysisId,
+    query,
+  });
+}
+
+export function traceExecutionPaths(params: {
+  projectId: string;
+  analysisId: string;
+  fromPath: string;
+  fromSymbol?: string | null;
+  toPath?: string | null;
+  toSymbol?: string | null;
+  maxDepth?: number;
+}): Promise<ExecutionTraceReport> {
+  return invoke<ExecutionTraceReport>('trace_execution_paths', {
+    projectId: params.projectId,
+    analysisId: params.analysisId,
+    fromPath: params.fromPath,
+    fromSymbol: params.fromSymbol ?? null,
+    toPath: params.toPath ?? null,
+    toSymbol: params.toSymbol ?? null,
+    maxDepth: params.maxDepth ?? 5,
+  });
+}

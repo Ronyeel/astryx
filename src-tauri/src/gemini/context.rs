@@ -35,6 +35,7 @@ pub(super) fn make_context(
     cycles: &[Vec<String>],
     source_excerpts: &[(SourceExcerpt, usize)],
     uncommitted: &crate::live_watch::UncommittedChanges,
+    symbol_calls: &[crate::call_graph::CallEdgeRecord],
     selected_path: Option<&str>,
     selected_folder: Option<&str>,
     focus_summary: Option<&str>,
@@ -110,6 +111,25 @@ pub(super) fn make_context(
             context.push_str(&format!(
                 "{}:{} | {} | {} | {}\n",
                 symbol.relative_path, symbol.start_line, symbol.kind, symbol.name, exp
+            ));
+        }
+    }
+
+    if !symbol_calls.is_empty() {
+        context.push_str("\nSYMBOL CALL GRAPH (caller -> callee @ line):\n");
+        for call in symbol_calls.iter().take(40) {
+            valid_paths.insert(call.caller_path.clone());
+            valid_paths.insert(call.callee_path.clone());
+            if let Ok(line) = usize::try_from(call.line) {
+                valid_citations.insert((call.caller_path.clone(), line));
+            }
+            context.push_str(&format!(
+                "{}::{} -> {}::{} (L{})\n",
+                call.caller_path,
+                call.caller_symbol,
+                call.callee_path,
+                call.callee_symbol,
+                call.line
             ));
         }
     }

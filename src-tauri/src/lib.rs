@@ -8,6 +8,7 @@ mod ai_providers;
 mod analysis_commands;
 mod analysis_control;
 mod analysis_store;
+mod call_graph;
 mod commands;
 mod database;
 mod dead_code;
@@ -128,6 +129,9 @@ pub fn run() {
             analysis_commands::list_analysis_files,
             analysis_commands::get_analysis_source,
             dead_code::get_dead_code_report,
+            call_graph::get_file_call_graph,
+            call_graph::search_analysis_symbols,
+            call_graph::trace_execution_paths,
             ai_providers::list_ai_providers,
             ai_providers::save_ai_provider,
             ai_providers::delete_ai_provider,

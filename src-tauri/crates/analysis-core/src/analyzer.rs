@@ -93,6 +93,7 @@ pub struct AnalysisReport {
     pub files: Vec<ScannedFile>,
     pub symbols: Vec<Symbol>,
     pub imports: Vec<ImportReference>,
+    pub calls: Vec<crate::call_graph::CallEdge>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -217,6 +218,7 @@ where
         1
     };
 
+    let mut raw_calls = Vec::new();
     if worker_count == 1 {
         let mut parsers = ParserCache::new(options.parse_timeout_micros);
         let mut read_buf = Vec::new();
@@ -236,7 +238,7 @@ where
 
             let file_result =
                 analyze_file(&canonical_root, file, options, &mut parsers, &mut read_buf);
-            commit_file_result(&mut report, file_result);
+            commit_file_result(&mut report, &mut raw_calls, file_result);
 
             let completed = index + 1;
             if completed % 32 == 0 || completed == files_to_analyze {
@@ -257,6 +259,7 @@ where
             started_at,
             worker_count,
             &mut report,
+            &mut raw_calls,
             &mut on_progress,
         );
     }
@@ -277,6 +280,8 @@ where
         &report.imports,
         report.stats.imports_found > report.imports.len(),
     );
+    report.calls =
+        crate::call_graph::resolve_calls(&raw_calls, &report.symbols, &report.dependencies);
     report.stats.truncated |= report.dependencies.stats.truncated;
     Ok(report)
 }
@@ -290,6 +295,7 @@ fn analyze_parallel<F>(
     started_at: Instant,
     worker_count: usize,
     report: &mut AnalysisReport,
+    raw_calls: &mut Vec<crate::call_graph::RawCallSite>,
     on_progress: &mut F,
 ) where
     F: FnMut(AnalysisProgress),
@@ -357,7 +363,7 @@ fn analyze_parallel<F>(
                     report.stats.cancelled = true;
                     break;
                 }
-                commit_file_result(report, ready);
+                commit_file_result(report, raw_calls, ready);
                 next_commit += 1;
                 if next_commit % 32 == 0 || next_commit == total {
                     on_progress(AnalysisProgress {
@@ -376,7 +382,11 @@ fn analyze_parallel<F>(
     });
 }
 
-fn commit_file_result(report: &mut AnalysisReport, file_result: Result<Option<FileAnalysis>, ()>) {
+fn commit_file_result(
+    report: &mut AnalysisReport,
+    raw_calls: &mut Vec<crate::call_graph::RawCallSite>,
+    file_result: Result<Option<FileAnalysis>, ()>,
+) {
     match file_result {
         Ok(Some(file_result)) => {
             report.stats.files_analyzed += 1;
@@ -401,6 +411,11 @@ fn commit_file_result(report: &mut AnalysisReport, file_result: Result<Option<Fi
                 file_result.imports,
                 MAX_IMPORT_REFERENCES,
             );
+            let _ = append_bounded(
+                raw_calls,
+                file_result.raw_calls,
+                crate::call_graph::MAX_CALL_EDGES * 3,
+            );
             report.stats.truncated |= symbols_truncated || imports_truncated;
         }
         Ok(None) => report.stats.files_timed_out += 1,
@@ -411,6 +426,7 @@ fn commit_file_result(report: &mut AnalysisReport, file_result: Result<Option<Fi
 struct FileAnalysis {
     symbols: Vec<Symbol>,
     imports: Vec<ImportReference>,
+    raw_calls: Vec<crate::call_graph::RawCallSite>,
     has_syntax_errors: bool,
     truncated: bool,
 }
@@ -515,10 +531,13 @@ fn analyze_file(
         let source_text = std::str::from_utf8(read_buf.as_slice()).map_err(|_| ())?;
         let (symbols, imports) =
             crate::multi_lang::extract_non_js_file(&file.relative_path, file.language, source_text);
+        let raw_calls =
+            crate::call_graph::extract_non_js_calls(&file.relative_path, source_text, &symbols);
         shrink_read_buf(read_buf);
         return Ok(Some(FileAnalysis {
             symbols,
             imports,
+            raw_calls,
             has_syntax_errors: false,
             truncated: false,
         }));
@@ -537,16 +556,29 @@ fn analyze_file(
     let mut result = FileAnalysis {
         symbols: Vec::new(),
         imports: Vec::new(),
+        raw_calls: Vec::new(),
         has_syntax_errors: tree.root_node().has_error(),
         truncated: false,
     };
+    let mut js_calls: Vec<(String, usize)> = Vec::new();
     collect_nodes(
         tree.root_node(),
         read_buf.as_slice(),
         file,
         options.max_ast_nodes_per_file,
         &mut result,
+        &mut js_calls,
     );
+    for (callee_name, line) in js_calls {
+        let caller_symbol =
+            crate::call_graph::attribute_caller_symbol(&result.symbols, line).to_owned();
+        result.raw_calls.push(crate::call_graph::RawCallSite {
+            caller_path: file.relative_path.clone(),
+            caller_symbol,
+            callee_name,
+            line,
+        });
+    }
     shrink_read_buf(read_buf);
     Ok(Some(result))
 }
@@ -584,6 +616,7 @@ fn collect_nodes(
     file: &ScannedFile,
     node_limit: usize,
     result: &mut FileAnalysis,
+    js_calls: &mut Vec<(String, usize)>,
 ) {
     let mut cursor = root.walk();
     let mut visited = 0usize;
@@ -597,6 +630,13 @@ fn collect_nodes(
         let kind = node.kind();
         if let Some(symbol) = symbol_for_node(node, kind, source, file) {
             result.symbols.push(symbol);
+        }
+        if (kind == "call_expression" || kind == "new_expression")
+            && js_calls.len() < crate::call_graph::MAX_RAW_CALLS_PER_FILE
+        {
+            if let Some(callee_name) = crate::call_graph::extract_js_call_name(node, kind, source) {
+                js_calls.push((callee_name, node.start_position().row + 1));
+            }
         }
         if kind == "import_statement" || kind == "export_statement" {
             if let Some(source_node) = node.child_by_field_name("source") {

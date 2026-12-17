@@ -1,6 +1,7 @@
 //! Reusable analysis engine library, independent of Tauri and the desktop UI.
 
 pub mod analyzer;
+pub mod call_graph;
 pub mod dependency;
 pub mod multi_lang;
 pub mod scanner;
