@@ -464,8 +464,8 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
       height * 0.5,
       Math.max(width, height) * 0.78,
     );
-    bgGrad.addColorStop(0, '#0e1017');
-    bgGrad.addColorStop(1, '#08090d');
+    bgGrad.addColorStop(0, '#0e121b');
+    bgGrad.addColorStop(1, '#080a0f');
     ctx.fillStyle = bgGrad;
     ctx.fillRect(0, 0, width, height);
 
@@ -475,7 +475,7 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
     const outerRadius = Math.min(width, height) * 0.44;
     const innerRadius = outerRadius * 0.72;
     ctx.save();
-    ctx.strokeStyle = 'rgba(212, 176, 114, 0.045)';
+    ctx.strokeStyle = 'rgba(148, 185, 235, 0.05)';
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.arc(astroCx, astroCy, outerRadius, 0, Math.PI * 2);
@@ -528,10 +528,10 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
       }
       ctx.beginPath();
       ctx.arc(halo.x, halo.y, halo.radius, 0, Math.PI * 2);
-      ctx.fillStyle = hoveredId ? 'rgba(212, 176, 114, 0.01)' : 'rgba(212, 176, 114, 0.018)';
+      ctx.fillStyle = hoveredId ? 'rgba(148, 163, 184, 0.012)' : 'rgba(148, 163, 184, 0.022)';
       ctx.fill();
       ctx.lineWidth = Math.max(0.75 / zoom, 0.75);
-      ctx.strokeStyle = hoveredId ? 'rgba(212, 176, 114, 0.035)' : 'rgba(212, 176, 114, 0.07)';
+      ctx.strokeStyle = hoveredId ? 'rgba(148, 163, 184, 0.04)' : 'rgba(148, 163, 184, 0.08)';
       ctx.stroke();
     }
 

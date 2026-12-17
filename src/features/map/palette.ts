@@ -10,11 +10,11 @@ export const mapPalette = {
   cpp: '#a78bfa',
   csharp: '#818cf8',
   php: '#c084fc',
-  selected: '#f7f3ea',
-  folder: '#7c8294',
-  folderEdge: '#474c5e',
-  importEdge: '#d4b072',
-  reExportEdge: '#a594d9',
+  selected: '#f8fafc',
+  folder: '#64748b',
+  folderEdge: '#475569',
+  importEdge: '#5ea8ff',
+  reExportEdge: '#a78bfa',
 } as const;
 
 export const LANGUAGE_META: Record<
