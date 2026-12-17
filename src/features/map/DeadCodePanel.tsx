@@ -105,10 +105,10 @@ export function DeadCodePanel({
 
   return (
     <section
-      className="rounded-md border border-border bg-card p-3"
+      className="min-w-0 overflow-hidden rounded-md border border-border bg-card p-3"
       aria-labelledby="cleanup-heading"
     >
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
           <h4 id="cleanup-heading" className="text-xs font-semibold text-foreground">
             Unused Code
@@ -143,14 +143,14 @@ export function DeadCodePanel({
         </p>
       ) : (
         <>
-          <div className="mt-2.5 grid grid-cols-3 gap-1 rounded-md border border-border bg-background p-1.5 text-center">
+          <div className="mt-2.5 grid grid-cols-3 gap-1.5 rounded-md border border-border bg-background p-2 text-center">
             <SummaryCell
-              label="Unused files"
+              label="Files"
               value={report.totalOrphanCount.toLocaleString()}
               highlight={report.totalOrphanCount > 0}
             />
             <SummaryCell
-              label="Unused exports"
+              label="Exports"
               value={report.totalUnusedExportCount.toLocaleString()}
               highlight={report.totalUnusedExportCount > 0}
             />
@@ -301,18 +301,18 @@ export function DeadCodePanel({
                 )}
               </div>
 
-              <div className="mt-3 flex items-center gap-1.5 border-t border-border pt-2.5">
+              <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-border pt-2.5">
                 <button
                   type="button"
                   onClick={copyReport}
-                  className="btn btn-sm btn-secondary flex-1"
+                  className="btn btn-sm btn-secondary min-w-[5.5rem] flex-1"
                 >
-                  {copied ? 'Copied report' : 'Copy Markdown'}
+                  {copied ? 'Copied' : 'Copy'}
                 </button>
                 <button
                   type="button"
                   onClick={requestCleanupReview}
-                  className="btn btn-sm btn-primary flex-1"
+                  className="btn btn-sm btn-primary min-w-[6.5rem] flex-1"
                 >
                   Review with AI
                 </button>

@@ -171,7 +171,7 @@ export function DetailsSidePanel({
       </div>
 
       <div
-        className={`min-h-0 min-w-0 flex-1 ${workspacePane === 'ai' ? 'overflow-hidden' : 'overflow-auto'}`}
+        className={`min-h-0 min-w-0 flex-1 ${workspacePane === 'ai' ? 'overflow-hidden' : 'overflow-x-hidden overflow-y-auto'}`}
       >
         {workspacePane === 'ai' ? (
           <div role="tabpanel" aria-label="AI assistant" className="h-full min-w-0 overflow-hidden">
@@ -194,9 +194,9 @@ export function DetailsSidePanel({
             </Suspense>
           </div>
         ) : (
-          <div role="tabpanel" aria-label="Details" className="space-y-2 overflow-auto p-2">
+          <div role="tabpanel" aria-label="Details" className="min-w-0 space-y-2.5 p-2.5">
             <section
-              className="rounded-md border border-border bg-card p-3"
+              className="min-w-0 overflow-hidden rounded-md border border-border bg-card p-3"
               aria-labelledby="selected-file-heading"
             >
               <h4

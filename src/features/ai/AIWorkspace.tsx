@@ -480,7 +480,7 @@ export function AIWorkspace({
   return (
     <div className="flex h-full min-h-0 w-full min-w-0 flex-col overflow-hidden bg-background">
       <header
-        className={`flex shrink-0 items-center justify-between gap-2 border-b border-border ${compact ? 'px-2.5 py-2' : 'px-4 py-2.5 sm:px-6'}`}
+        className={`flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border ${compact ? 'px-2.5 py-2' : 'px-4 py-2.5 sm:px-6'}`}
       >
         <div className="flex min-w-0 items-center gap-2">
           <img className="h-4 w-4 shrink-0 object-contain" src={brandLogo} alt="" />
@@ -490,14 +490,14 @@ export function AIWorkspace({
             </span>
           )}
         </div>
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="flex min-w-0 flex-wrap items-center justify-end gap-1.5">
           {messages.length > 0 && (
             <button className="btn btn-sm btn-ghost" type="button" onClick={startNewChat}>
               New chat
             </button>
           )}
           <button
-            className="btn btn-sm btn-secondary inline-flex max-w-36 items-center gap-1.5"
+            className={`btn btn-sm btn-secondary inline-flex items-center gap-1.5 ${compact ? 'max-w-28' : 'max-w-36'}`}
             type="button"
             onClick={() => setProviderModalOpen(true)}
             title={

@@ -1046,7 +1046,7 @@ export default function ArchitectureMap({
       )}
 
       <div
-        className="mt-2 grid min-h-0 flex-1 grid-cols-1 overflow-hidden xl:grid-cols-[var(--explorer-width)_var(--inspector-width)_minmax(320px,1fr)_var(--details-width)]"
+        className="mt-2 grid min-h-0 flex-1 grid-cols-1 overflow-hidden xl:grid-cols-[var(--explorer-width)_var(--inspector-width)_minmax(300px,1fr)_var(--details-width)]"
         style={
           {
             '--explorer-width': explorerCollapsed ? '0px' : `${explorerWidth}px`,
@@ -1170,8 +1170,8 @@ export default function ArchitectureMap({
         <div
           className={`${workspacePane === 'map' ? 'flex' : 'hidden xl:flex'} h-full min-h-0 min-w-0 flex-col overflow-hidden bg-background`}
         >
-          <div className="flex min-h-9 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-card-subtle px-3 py-1.5 sm:h-9 sm:flex-nowrap sm:py-0">
-            <div className="flex items-center gap-3 text-xs tabular-nums text-muted-foreground">
+          <div className="flex min-h-9 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-card-subtle px-3 py-1.5">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs tabular-nums text-muted-foreground">
               <span>
                 {filteredFiles.length.toLocaleString()}
                 {selectedFolder && folderGraph
@@ -1187,7 +1187,7 @@ export default function ArchitectureMap({
               {!overviewHighlightPath && <span>{folderCount.toLocaleString()} folders</span>}
               <span>{edges.length.toLocaleString()} links</span>
             </div>
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
               <div
                 className="inline-flex items-center rounded border border-border bg-background p-0.5"
                 role="group"

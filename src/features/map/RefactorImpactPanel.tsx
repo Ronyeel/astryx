@@ -100,10 +100,10 @@ export function RefactorImpactPanel({
 
   return (
     <section
-      className="rounded-md border border-border bg-card p-3"
+      className="min-w-0 overflow-hidden rounded-md border border-border bg-card p-3"
       aria-labelledby="refactor-impact-heading"
     >
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
           <h4 id="refactor-impact-heading" className="text-xs font-semibold text-foreground">
             Change Impact
@@ -141,8 +141,8 @@ export function RefactorImpactPanel({
         </span>
       </div>
 
-      {/* 4 compact metrics */}
-      <div className="mt-2.5 grid grid-cols-4 gap-1 rounded-md border border-border bg-background p-1.5 text-center">
+      {/* 4 compact metrics in a clean 2x2 grid so labels never clip */}
+      <div className="mt-2.5 grid grid-cols-2 gap-1.5 rounded-md border border-border bg-background p-2 text-center">
         <MetricCell label="Direct" value={report.directCount} accent={report.directCount > 0} />
         <MetricCell label="Indirect" value={report.transitiveCount} />
         <MetricCell label="Folders" value={report.affectedModules.length} />
@@ -321,14 +321,18 @@ export function RefactorImpactPanel({
       </div>
 
       {/* Footer actions */}
-      <div className="mt-3 flex items-center gap-1.5 border-t border-border pt-2.5">
-        <button type="button" onClick={copyChecklist} className="btn btn-sm btn-secondary flex-1">
-          {copied ? 'Copied report' : 'Copy Markdown'}
+      <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-border pt-2.5">
+        <button
+          type="button"
+          onClick={copyChecklist}
+          className="btn btn-sm btn-secondary min-w-[5.5rem] flex-1"
+        >
+          {copied ? 'Copied' : 'Copy'}
         </button>
         <button
           type="button"
           onClick={requestRefactorPlan}
-          className="btn btn-sm btn-primary flex-1"
+          className="btn btn-sm btn-primary min-w-[6.5rem] flex-1"
         >
           Plan with AI
         </button>

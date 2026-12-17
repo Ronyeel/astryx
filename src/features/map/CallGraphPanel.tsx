@@ -132,10 +132,10 @@ export function CallGraphPanel({
 
   return (
     <section
-      className="rounded-md border border-border bg-card p-3"
+      className="min-w-0 overflow-hidden rounded-md border border-border bg-card p-3"
       aria-labelledby="call-graph-heading"
     >
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <h4 id="call-graph-heading" className="text-xs font-semibold text-foreground">
             Function Calls

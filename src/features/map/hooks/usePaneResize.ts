@@ -11,18 +11,18 @@ import {
 export type ResizablePane = 'explorer' | 'inspector' | 'details';
 
 const DEFAULT_WIDTHS: Record<ResizablePane, number> = {
-  explorer: 210,
-  inspector: 320,
-  details: 260,
+  explorer: 200,
+  inspector: 300,
+  details: 310,
 };
 
 const PANE_BOUNDS: Record<ResizablePane, readonly [number, number]> = {
-  explorer: [160, 400],
-  inspector: [220, 860],
-  details: [220, 520],
+  explorer: [160, 380],
+  inspector: [220, 840],
+  details: [260, 540],
 };
 
-const MIN_MAP_WIDTH = 320;
+const MIN_MAP_WIDTH = 300;
 
 interface PaneCollapseState {
   explorerCollapsed?: boolean;
@@ -82,6 +82,46 @@ export function usePaneResize(collapsed: PaneCollapseState = {}) {
     },
     [clampPaneWidth],
   );
+
+  // Re-clamp pane widths whenever the viewport shrinks so Details never gets pushed off-screen.
+  useEffect(() => {
+    const handleViewportResize = () => {
+      const vw = window.innerWidth;
+      if (vw < 1280) return;
+      const state = collapsedRef.current;
+      const cur = widthsRef.current;
+      const exp = state.explorerCollapsed ? 0 : cur.explorer;
+      const ins = state.inspectorCollapsed ? 0 : cur.inspector;
+      const det = state.detailsCollapsed ? 0 : cur.details;
+      const overflow = exp + ins + det + MIN_MAP_WIDTH - vw;
+      if (overflow <= 0) return;
+
+      let remaining = overflow;
+      if (!state.inspectorCollapsed && remaining > 0) {
+        const shrink = Math.min(remaining, Math.max(0, cur.inspector - PANE_BOUNDS.inspector[0]));
+        if (shrink > 0) {
+          setInspectorWidth(cur.inspector - shrink);
+          remaining -= shrink;
+        }
+      }
+      if (!state.explorerCollapsed && remaining > 0) {
+        const shrink = Math.min(remaining, Math.max(0, cur.explorer - PANE_BOUNDS.explorer[0]));
+        if (shrink > 0) {
+          setExplorerWidth(cur.explorer - shrink);
+          remaining -= shrink;
+        }
+      }
+      if (!state.detailsCollapsed && remaining > 0) {
+        const shrink = Math.min(remaining, Math.max(0, cur.details - PANE_BOUNDS.details[0]));
+        if (shrink > 0) {
+          setDetailsWidth(cur.details - shrink);
+        }
+      }
+    };
+    handleViewportResize();
+    window.addEventListener('resize', handleViewportResize);
+    return () => window.removeEventListener('resize', handleViewportResize);
+  }, []);
 
   useEffect(() => {
     if (!activePane) return;
