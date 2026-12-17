@@ -423,18 +423,18 @@ async fn explain_codebase_inner(
     );
 
     if let Some(provider) = active_byok {
-        emit_ai_activity(
+        let mut tool_ctx = AgentToolContext {
             app,
-            &project_id,
-            &analysis_id,
-            true,
-            "think",
-            Some(provider.model.as_str()),
-            None,
-            format!("Synthesizing with {}…", provider.label),
-        );
+            state: state.inner(),
+            project_id: &project_id,
+            analysis_id: &analysis_id,
+            project_root: &project.canonical_path,
+            selected_path: selected_path.as_deref(),
+            valid_paths: &mut valid_paths,
+            valid_citations: &mut valid_citations,
+        };
         let (draft, model_label) =
-            byok::explain_with_provider(&state.http_client, &provider, &prompt).await?;
+            byok::explain_with_provider(&mut tool_ctx, &provider, &prompt).await?;
         return Ok(finalize_explanation(
             draft,
             model_label,
