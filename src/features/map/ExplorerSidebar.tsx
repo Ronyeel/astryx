@@ -148,9 +148,7 @@ export function ExplorerSidebar({
           )}
 
           <div>
-            <h4 className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-              Connectivity
-            </h4>
+            <h4 className="text-[11px] font-medium text-muted-foreground">Connectivity</h4>
             <div className="mt-2 grid grid-cols-3 gap-1">
               {(
                 [
@@ -177,9 +175,7 @@ export function ExplorerSidebar({
           </div>
 
           <div className="border-t border-border pt-3">
-            <h4 className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-              Nodes
-            </h4>
+            <h4 className="text-[11px] font-medium text-muted-foreground">Nodes</h4>
             <label className="mt-1.5 flex cursor-pointer items-center justify-between rounded px-2 py-1.5 text-muted-foreground hover:bg-background hover:text-foreground">
               <span className="flex items-center gap-2">
                 <span className="h-2 w-2 rounded-full bg-accent" />
@@ -217,9 +213,7 @@ export function ExplorerSidebar({
 
           <div className="border-t border-border pt-3">
             <div className="flex items-center justify-between">
-              <h4 className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-                Languages
-              </h4>
+              <h4 className="text-[11px] font-medium text-muted-foreground">Languages</h4>
               <button
                 type="button"
                 onClick={onToggleAllLanguages}
@@ -255,9 +249,7 @@ export function ExplorerSidebar({
           </div>
 
           <div className="border-t border-border pt-3">
-            <h4 className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-              Edges
-            </h4>
+            <h4 className="text-[11px] font-medium text-muted-foreground">Edges</h4>
             <label className="mt-1.5 flex cursor-pointer items-center justify-between gap-2 rounded px-2 py-1.5 text-muted-foreground hover:bg-background hover:text-foreground">
               <span className="flex items-center gap-2">
                 <span
@@ -315,9 +307,7 @@ export function ExplorerSidebar({
           </div>
 
           <div className="border-t border-border pt-3">
-            <h4 className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-              Focus depth
-            </h4>
+            <h4 className="text-[11px] font-medium text-muted-foreground">Focus depth</h4>
             <div className="mt-2 grid grid-cols-3 gap-1">
               {([0, 1, 2, 3, 5] as const).map((depth) => (
                 <button
@@ -372,7 +362,7 @@ export function ExplorerSidebar({
           <div className="min-h-0 flex-1 overflow-auto py-1">
             {results.length > 0 ? (
               <div className="px-1">
-                <p className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                <p className="px-2 py-1 text-[11px] font-medium text-muted-foreground">
                   Search results
                 </p>
                 <ul className="space-y-0.5">
@@ -406,7 +396,7 @@ export function ExplorerSidebar({
             ) : explorerGroups.length > 0 ? (
               <>
                 <div className="flex items-center justify-between px-3 py-1">
-                  <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                  <span className="text-[11px] font-medium text-muted-foreground">
                     Files ({visibleExplorerFileCount.toLocaleString()})
                   </span>
                   <button
@@ -472,7 +462,7 @@ export function ExplorerSidebar({
                                   onClick={() => onSelectFile(file.relativePath, file.language)}
                                   className={`flex h-6 w-full items-center gap-2 rounded-r border-l-2 px-2 text-left text-xs transition-colors ${
                                     isActive
-                                      ? 'border-accent bg-accent/15 text-foreground'
+                                      ? 'border-accent bg-accent/10 text-foreground'
                                       : isAiReading
                                         ? 'border-border-strong bg-background/70 text-foreground'
                                         : 'border-transparent text-muted-foreground hover:bg-background hover:text-foreground'

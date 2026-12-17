@@ -17,8 +17,8 @@ const RISK_STYLES: Record<ImpactRiskLevel, { label: string; badge: string; bar: 
   },
   moderate: {
     label: 'Moderate',
-    badge: 'border-sky-500/30 bg-sky-500/10 text-sky-300',
-    bar: 'bg-sky-400',
+    badge: 'border-accent/35 bg-accent/10 text-accent',
+    bar: 'bg-accent',
   },
   high: {
     label: 'High risk',
@@ -120,7 +120,7 @@ export function RefactorImpactPanel({
           onClick={onToggleImpactLens}
           className={`shrink-0 rounded border px-2 py-0.5 text-[11px] font-medium transition-colors ${
             impactLensActive
-              ? 'border-accent/60 bg-accent/15 text-accent'
+              ? 'border-accent/50 bg-accent/10 text-accent'
               : 'border-border bg-background text-muted-foreground hover:border-border-strong hover:text-foreground'
           }`}
         >
@@ -203,7 +203,7 @@ export function RefactorImpactPanel({
               <div className="space-y-2.5">
                 {depthGroups.map((group) => (
                   <div key={group.id}>
-                    <p className="mb-1 flex items-center justify-between text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+                    <p className="mb-1 flex items-center justify-between text-[11px] font-medium text-muted-foreground">
                       <span>{group.label}</span>
                       <span className="tabular-nums">{group.items.length}</span>
                     </p>
@@ -250,7 +250,7 @@ export function RefactorImpactPanel({
                                   </span>
                                 )}
                                 {item.isEntryPoint && (
-                                  <span className="rounded bg-sky-500/15 px-1 py-0.5 text-[9px] font-medium text-sky-300">
+                                  <span className="rounded bg-accent/10 px-1 py-0.5 text-[9px] font-medium text-accent">
                                     Entry
                                   </span>
                                 )}

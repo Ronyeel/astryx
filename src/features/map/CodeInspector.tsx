@@ -426,7 +426,7 @@ export function RelationshipList({
             return (
               <li key={`${path}:${edge.line}:${edge.reExport ? 1 : 0}:${index}`}>
                 <button
-                  className={`flex w-full items-start justify-between gap-2 rounded px-1.5 py-1.5 text-left text-xs ${isSelected ? 'bg-sky-950/60 text-sky-100' : 'hover:bg-background'}`}
+                  className={`flex w-full items-start justify-between gap-2 rounded px-1.5 py-1.5 text-left text-xs ${isSelected ? 'bg-accent/12 text-foreground' : 'hover:bg-background'}`}
                   type="button"
                   onClick={() => onSelect(edge)}
                   aria-pressed={isSelected}

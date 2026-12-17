@@ -125,7 +125,7 @@ export function DeadCodePanel({
           disabled={!report || totalFindings === 0}
           className={`shrink-0 rounded border px-2 py-0.5 text-[11px] font-medium transition-colors disabled:opacity-35 ${
             cleanupLensActive
-              ? 'border-accent/60 bg-accent/15 text-accent'
+              ? 'border-accent/50 bg-accent/10 text-accent'
               : 'border-border bg-background text-muted-foreground hover:border-border-strong hover:text-foreground'
           }`}
         >
@@ -218,7 +218,7 @@ export function DeadCodePanel({
                               onClick={() => onSelectLocation(file.relativePath)}
                               title={file.relativePath}
                               className={`group flex w-full items-center gap-1.5 rounded px-1.5 py-1 text-left text-xs transition-colors ${
-                                isSelected ? 'bg-accent/15' : 'hover:bg-background'
+                                isSelected ? 'bg-accent/10' : 'hover:bg-background'
                               }`}
                             >
                               <LanguageIcon

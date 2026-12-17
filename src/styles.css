@@ -18,15 +18,15 @@
   font-weight: 400;
   line-height: 1.5;
 
-  --background: #0b0d11;
-  --foreground: #eceef2;
-  --card: #11141b;
-  --card-subtle: #0e1016;
-  --border: #202531;
-  --border-strong: #2e3546;
-  --muted-foreground: #8b93a5;
-  --accent: #5ea8ff;
-  --accent-muted: rgb(94 168 255 / 12%);
+  --background: #090a0e;
+  --foreground: #ece8df;
+  --card: #11131a;
+  --card-subtle: #0d0f15;
+  --border: #1e212c;
+  --border-strong: #2d3140;
+  --muted-foreground: #8a8c98;
+  --accent: #d4b072;
+  --accent-muted: rgb(212 176 114 / 12%);
 }
 
 @theme inline {
@@ -189,7 +189,7 @@
 
 ::selection {
   color: #ffffff;
-  background: rgb(94 168 255 / 32%);
+  background: rgb(212 176 114 / 28%);
 }
 
 ::-webkit-scrollbar {
@@ -205,11 +205,11 @@
   border: 2px solid transparent;
   border-radius: 9999px;
   background-clip: padding-box;
-  background-color: #262c3a;
+  background-color: #262936;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background-color: #384155;
+  background-color: #383d4f;
 }
 
 .code-graph-canvas {

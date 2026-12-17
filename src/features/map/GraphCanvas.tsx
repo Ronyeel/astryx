@@ -455,7 +455,7 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
 
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    // 1. Subtle cinematic deep-sky vignette + 2-layer parallax starfield
+    // 1. Subtle deep-sky observatory vignette + faint 12-house ecliptic astrolabe + parallax starfield
     const bgGrad = ctx.createRadialGradient(
       width * 0.5,
       height * 0.45,
@@ -464,10 +464,36 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
       height * 0.5,
       Math.max(width, height) * 0.78,
     );
-    bgGrad.addColorStop(0, '#0e121b');
-    bgGrad.addColorStop(1, '#080a0f');
+    bgGrad.addColorStop(0, '#0e1017');
+    bgGrad.addColorStop(1, '#08090d');
     ctx.fillStyle = bgGrad;
     ctx.fillRect(0, 0, width, height);
+
+    // Whisper-thin zodiac ecliptic astrolabe rings (12 houses at 30-degree intervals)
+    const astroCx = width * 0.5 + ((cam.x * 0.02) % 60);
+    const astroCy = height * 0.5 + ((cam.y * 0.02) % 60);
+    const outerRadius = Math.min(width, height) * 0.44;
+    const innerRadius = outerRadius * 0.72;
+    ctx.save();
+    ctx.strokeStyle = 'rgba(212, 176, 114, 0.045)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(astroCx, astroCy, outerRadius, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(astroCx, astroCy, innerRadius, 0, Math.PI * 2);
+    ctx.stroke();
+    for (let house = 0; house < 12; house += 1) {
+      const angle = (house * Math.PI) / 6;
+      const cos = Math.cos(angle);
+      const sin = Math.sin(angle);
+      const tickInner = house % 3 === 0 ? outerRadius - 14 : outerRadius - 8;
+      ctx.beginPath();
+      ctx.moveTo(astroCx + cos * tickInner, astroCy + sin * tickInner);
+      ctx.lineTo(astroCx + cos * (outerRadius + 4), astroCy + sin * (outerRadius + 4));
+      ctx.stroke();
+    }
+    ctx.restore();
 
     for (let i = 0; i < AMBIENT_STARS.length; i += 1) {
       const star = AMBIENT_STARS[i];
@@ -502,10 +528,10 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
       }
       ctx.beginPath();
       ctx.arc(halo.x, halo.y, halo.radius, 0, Math.PI * 2);
-      ctx.fillStyle = hoveredId ? 'rgba(148, 163, 184, 0.012)' : 'rgba(148, 163, 184, 0.022)';
+      ctx.fillStyle = hoveredId ? 'rgba(212, 176, 114, 0.01)' : 'rgba(212, 176, 114, 0.018)';
       ctx.fill();
       ctx.lineWidth = Math.max(0.75 / zoom, 0.75);
-      ctx.strokeStyle = hoveredId ? 'rgba(148, 163, 184, 0.04)' : 'rgba(148, 163, 184, 0.08)';
+      ctx.strokeStyle = hoveredId ? 'rgba(212, 176, 114, 0.035)' : 'rgba(212, 176, 114, 0.07)';
       ctx.stroke();
     }
 
