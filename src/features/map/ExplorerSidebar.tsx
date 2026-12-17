@@ -1,10 +1,63 @@
-import type { HTMLAttributes } from 'react';
+import { useEffect, useMemo, useState, type HTMLAttributes } from 'react';
 import { ChevronIcon, FolderIcon, SearchIcon } from '@/components/ui/Icons';
 import { LanguageIcon } from '@/components/ui/LanguageIcon';
 import type { ScannedFile } from '@/lib/analysis';
 import { formatBytes } from '@/lib/format';
 import { ALL_LANGUAGES, LANGUAGE_META, mapPalette } from './palette';
 import type { ExplorerTab, LanguageFilter } from './types';
+
+interface FolderTreeNode {
+  name: string;
+  path: string;
+  folders: FolderTreeNode[];
+  files: ScannedFile[];
+}
+
+function buildFileTree(files: ScannedFile[]): FolderTreeNode {
+  const root: FolderTreeNode = { name: '', path: '', folders: [], files: [] };
+
+  for (const file of files) {
+    const parts = file.relativePath.split('/').filter(Boolean);
+    if (parts.length <= 1) {
+      root.files.push(file);
+      continue;
+    }
+    let current = root;
+    let accumPath = '';
+    for (let i = 0; i < parts.length - 1; i += 1) {
+      const segment = parts[i];
+      accumPath = accumPath ? `${accumPath}/${segment}` : segment;
+      let child = current.folders.find((folder) => folder.name === segment);
+      if (!child) {
+        child = { name: segment, path: accumPath, folders: [], files: [] };
+        current.folders.push(child);
+      }
+      current = child;
+    }
+    current.files.push(file);
+  }
+
+  const sortNode = (node: FolderTreeNode) => {
+    node.folders.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+    node.files.sort((a, b) => {
+      const aName = a.relativePath.split('/').at(-1) ?? a.relativePath;
+      const bName = b.relativePath.split('/').at(-1) ?? b.relativePath;
+      return aName.localeCompare(bName, undefined, { sensitivity: 'base' });
+    });
+    for (const child of node.folders) {
+      sortNode(child);
+    }
+  };
+  sortNode(root);
+  return root;
+}
+
+function collectAllFolderPaths(node: FolderTreeNode, out: Set<string>) {
+  for (const folder of node.folders) {
+    out.add(folder.path);
+    collectAllFolderPaths(folder, out);
+  }
+}
 
 interface ExplorerSidebarProps {
   visible: boolean;
@@ -105,6 +158,68 @@ export function ExplorerSidebar({
   onSelectFile,
   resizeHandleProps,
 }: ExplorerSidebarProps) {
+  const fileTree = useMemo(
+    () => buildFileTree(explorerGroups.flatMap((group) => group.files)),
+    [explorerGroups],
+  );
+
+  const [openFolders, setOpenFolders] = useState<Set<string>>(() => {
+    const initial = new Set<string>();
+    for (const top of fileTree.folders) {
+      initial.add(top.path);
+    }
+    return initial;
+  });
+
+  // Sync with Expand all / Collapse all toolbar toggle
+  useEffect(() => {
+    if (explorerTreeVersion === 0) {
+      const initial = new Set<string>();
+      for (const top of fileTree.folders) {
+        initial.add(top.path);
+      }
+      setOpenFolders(initial);
+      return;
+    }
+    if (explorerAllOpen) {
+      const all = new Set<string>();
+      collectAllFolderPaths(fileTree, all);
+      setOpenFolders(all);
+    } else {
+      setOpenFolders(new Set());
+    }
+  }, [explorerAllOpen, explorerTreeVersion, fileTree]);
+
+  // Auto-expand ancestor folders when a file is selected from the Map or Inspector
+  useEffect(() => {
+    if (!activeFilePath || !activeFilePath.includes('/')) return;
+    const parts = activeFilePath.split('/');
+    setOpenFolders((prev) => {
+      let changed = false;
+      const next = new Set(prev);
+      let accum = '';
+      for (let i = 0; i < parts.length - 1; i += 1) {
+        accum = accum ? `${accum}/${parts[i]}` : parts[i];
+        if (!next.has(accum)) {
+          next.add(accum);
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [activeFilePath]);
+
+  const toggleFolder = (folderPath: string) => {
+    setOpenFolders((prev) => {
+      const next = new Set(prev);
+      if (next.has(folderPath)) next.delete(folderPath);
+      else next.add(folderPath);
+      return next;
+    });
+  };
+
+  const forceExpandAll = Boolean(explorerFilter.trim());
+
   return (
     <aside
       className={`relative ${visible ? 'flex' : 'hidden xl:flex'} ${collapsed ? 'xl:invisible' : ''} h-full min-h-0 min-w-0 flex-col overflow-hidden border-r border-border bg-card`}
@@ -408,89 +523,17 @@ export function ExplorerSidebar({
                     {explorerAllOpen ? 'Collapse all' : 'Expand all'}
                   </button>
                 </div>
-                <div className="px-1">
-                  {explorerGroups.map((group) => {
-                    const groupAiReading = Boolean(
-                      aiTargetSet &&
-                      [...aiTargetSet].some(
-                        (target) => target === group.name || target.startsWith(`${group.name}/`),
-                      ),
-                    );
-                    return (
-                      <details
-                        className="group"
-                        key={`${group.name}:${explorerTreeVersion}`}
-                        open={explorerAllOpen || Boolean(explorerFilter.trim())}
-                      >
-                        <summary
-                          className={`flex h-6 cursor-pointer list-none items-center gap-1.5 rounded px-1.5 text-xs hover:bg-background hover:text-foreground ${
-                            groupAiReading
-                              ? 'bg-background/70 text-foreground'
-                              : 'text-muted-foreground'
-                          }`}
-                        >
-                          <ChevronIcon
-                            direction="right"
-                            className="h-3 w-3 shrink-0 transition-transform group-open:rotate-90"
-                          />
-                          <FolderIcon className="h-3.5 w-3.5 shrink-0 text-muted-foreground/80" />
-                          <span
-                            className={`min-w-0 flex-1 truncate font-medium ${groupAiReading ? 'text-foreground' : 'text-foreground/90'}`}
-                          >
-                            {group.name}
-                          </span>
-                          {groupAiReading ? (
-                            <span
-                              className="ai-pulse-dot h-1.5 w-1.5 shrink-0 rounded-full bg-muted-foreground"
-                              aria-label="Inspecting folder"
-                            />
-                          ) : (
-                            <span className="shrink-0 text-[10px] tabular-nums text-muted-foreground/75">
-                              {group.files.length}
-                            </span>
-                          )}
-                        </summary>
-                        <ul className="ml-3 border-l border-border/60 pl-1">
-                          {group.files.map((file) => {
-                            const isActive = activeFilePath === file.relativePath;
-                            const isAiReading = Boolean(aiTargetSet?.has(file.relativePath));
-                            return (
-                              <li key={file.relativePath}>
-                                <button
-                                  type="button"
-                                  aria-current={isActive ? 'true' : undefined}
-                                  onClick={() => onSelectFile(file.relativePath, file.language)}
-                                  className={`flex h-6 w-full items-center gap-2 rounded-r border-l-2 px-2 text-left text-xs transition-colors ${
-                                    isActive
-                                      ? 'border-accent bg-accent/10 text-foreground'
-                                      : isAiReading
-                                        ? 'border-border-strong bg-background/70 text-foreground'
-                                        : 'border-transparent text-muted-foreground hover:bg-background hover:text-foreground'
-                                  }`}
-                                  title={file.relativePath}
-                                >
-                                  <LanguageIcon
-                                    language={file.language}
-                                    fileName={file.relativePath}
-                                    className="h-3.5 w-3.5 shrink-0"
-                                  />
-                                  <span className="min-w-0 flex-1 truncate font-mono text-[11.5px]">
-                                    {file.relativePath.split('/').at(-1)}
-                                  </span>
-                                  {isAiReading && (
-                                    <span
-                                      className="ai-spinner shrink-0"
-                                      aria-label="Reading file"
-                                    />
-                                  )}
-                                </button>
-                              </li>
-                            );
-                          })}
-                        </ul>
-                      </details>
-                    );
-                  })}
+                <div role="tree" aria-label="Project files" className="select-none pb-2">
+                  <ExplorerTreeBranch
+                    node={fileTree}
+                    depth={0}
+                    openFolders={openFolders}
+                    forceExpandAll={forceExpandAll}
+                    activeFilePath={activeFilePath}
+                    aiTargetSet={aiTargetSet}
+                    onToggleFolder={toggleFolder}
+                    onSelectFile={onSelectFile}
+                  />
                 </div>
               </>
             ) : (
@@ -505,5 +548,133 @@ export function ExplorerSidebar({
       )}
       {!collapsed && <div {...resizeHandleProps} />}
     </aside>
+  );
+}
+
+function ExplorerTreeBranch({
+  node,
+  depth,
+  openFolders,
+  forceExpandAll,
+  activeFilePath,
+  aiTargetSet,
+  onToggleFolder,
+  onSelectFile,
+}: {
+  node: FolderTreeNode;
+  depth: number;
+  openFolders: Set<string>;
+  forceExpandAll: boolean;
+  activeFilePath: string | null;
+  aiTargetSet: Set<string> | null;
+  onToggleFolder: (folderPath: string) => void;
+  onSelectFile: (relativePath: string, language: ScannedFile['language']) => void;
+}) {
+  const indentGuides = useMemo(() => Array.from({ length: depth }, (_, i) => i), [depth]);
+
+  return (
+    <>
+      {node.folders.map((folder) => {
+        const isOpen = forceExpandAll || openFolders.has(folder.path);
+        const folderAiReading = Boolean(
+          aiTargetSet &&
+          [...aiTargetSet].some(
+            (target) => target === folder.path || target.startsWith(`${folder.path}/`),
+          ),
+        );
+        return (
+          <div key={folder.path} role="treeitem" aria-expanded={isOpen} aria-selected={false}>
+            <button
+              type="button"
+              onClick={() => onToggleFolder(folder.path)}
+              style={{ paddingLeft: `${depth * 12 + 8}px` }}
+              className={`relative flex h-[22px] w-full items-center gap-1.5 pr-2 text-left text-[12px] transition-colors ${
+                folderAiReading
+                  ? 'bg-white/[0.04] text-foreground'
+                  : 'text-foreground/85 hover:bg-white/[0.04] hover:text-foreground'
+              }`}
+              title={folder.path}
+            >
+              {indentGuides.map((level) => (
+                <span
+                  key={level}
+                  aria-hidden="true"
+                  style={{ left: `${level * 12 + 13}px` }}
+                  className="pointer-events-none absolute bottom-0 top-0 border-l border-border/50"
+                />
+              ))}
+              <ChevronIcon
+                direction="right"
+                className={`h-3 w-3 shrink-0 text-muted-foreground transition-transform ${
+                  isOpen ? 'rotate-90' : ''
+                }`}
+              />
+              <FolderIcon className="h-3.5 w-3.5 shrink-0 text-muted-foreground/85" />
+              <span className="min-w-0 flex-1 truncate">{folder.name}</span>
+              {folderAiReading && (
+                <span
+                  className="ai-pulse-dot h-1.5 w-1.5 shrink-0 rounded-full bg-accent"
+                  aria-label="Inspecting folder"
+                />
+              )}
+            </button>
+            {isOpen && (
+              <div role="group">
+                <ExplorerTreeBranch
+                  node={folder}
+                  depth={depth + 1}
+                  openFolders={openFolders}
+                  forceExpandAll={forceExpandAll}
+                  activeFilePath={activeFilePath}
+                  aiTargetSet={aiTargetSet}
+                  onToggleFolder={onToggleFolder}
+                  onSelectFile={onSelectFile}
+                />
+              </div>
+            )}
+          </div>
+        );
+      })}
+
+      {node.files.map((file) => {
+        const isActive = activeFilePath === file.relativePath;
+        const isAiReading = Boolean(aiTargetSet?.has(file.relativePath));
+        const fileName = file.relativePath.split('/').at(-1) ?? file.relativePath;
+        return (
+          <div key={file.relativePath} role="treeitem" aria-selected={isActive}>
+            <button
+              type="button"
+              aria-current={isActive ? 'true' : undefined}
+              onClick={() => onSelectFile(file.relativePath, file.language)}
+              style={{ paddingLeft: `${depth * 12 + 24}px` }}
+              className={`relative flex h-[22px] w-full items-center gap-1.5 pr-2 text-left text-[12px] transition-colors ${
+                isActive
+                  ? 'bg-accent/15 text-foreground'
+                  : isAiReading
+                    ? 'bg-white/[0.05] text-foreground'
+                    : 'text-foreground/80 hover:bg-white/[0.04] hover:text-foreground'
+              }`}
+              title={file.relativePath}
+            >
+              {indentGuides.map((level) => (
+                <span
+                  key={level}
+                  aria-hidden="true"
+                  style={{ left: `${level * 12 + 13}px` }}
+                  className="pointer-events-none absolute bottom-0 top-0 border-l border-border/50"
+                />
+              ))}
+              <LanguageIcon
+                language={file.language}
+                fileName={fileName}
+                className="h-3.5 w-3.5 shrink-0"
+              />
+              <span className="min-w-0 flex-1 truncate">{fileName}</span>
+              {isAiReading && <span className="ai-spinner shrink-0" aria-label="Reading file" />}
+            </button>
+          </div>
+        );
+      })}
+    </>
   );
 }
