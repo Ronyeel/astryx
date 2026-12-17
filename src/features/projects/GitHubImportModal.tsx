@@ -3,7 +3,7 @@
  * public GitHub HTTPS URL or by linking a GitHub account via Supabase OAuth.
  */
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { CloseIcon } from '@/components/architecture-map/Icons';
+import { CloseIcon } from '@/components/ui/Icons';
 import { readErrorMessage } from '@/lib/format';
 import { importGitHubRepo, listGitHubRepos, type GitHubRepo } from '@/lib/github';
 import type { Project } from '@/lib/projects';

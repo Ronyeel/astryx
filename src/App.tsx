@@ -16,17 +16,18 @@ import { readErrorMessage } from '@/lib/format';
 import { useAiActivity } from '@/lib/ai-activity';
 import type { MapFocusContext } from '@/lib/gemini';
 import { getAppInfo, isDesktopRuntime } from '@/lib/tauri';
-import { RefreshIcon, TabIcon } from '@/components/architecture-map/Icons';
-import { ErrorBoundary } from '@/components/ErrorBoundary';
-import { OverviewModal, ProjectsView } from '@/components/workspace/AnalysisViews';
+import { RefreshIcon, TabIcon } from '@/components/ui/Icons';
+import { ErrorBoundary } from '@/components/ui/ErrorBoundary';
+import { ProjectOverviewModal } from '@/features/projects/ProjectOverviewModal';
+import { ProjectsView } from '@/features/projects/ProjectsView';
 import brandLogo from '@/assets/brand/astryx-logo.webp';
 
 const AIWorkspace = lazy(() =>
-  import('@/components/AIWorkspace').then((module) => ({ default: module.AIWorkspace })),
+  import('@/features/ai/AIWorkspace').then((module) => ({ default: module.AIWorkspace })),
 );
-const ArchitectureMap = lazy(() => import('@/components/architecture-map/ArchitectureMap'));
+const ArchitectureMap = lazy(() => import('@/features/map/ArchitectureMap'));
 const GitHubImportModal = lazy(() =>
-  import('@/components/workspace/GitHubImportModal').then((module) => ({
+  import('@/features/projects/GitHubImportModal').then((module) => ({
     default: module.GitHubImportModal,
   })),
 );
@@ -670,7 +671,7 @@ export default function App() {
         </Suspense>
       )}
 
-      <OverviewModal
+      <ProjectOverviewModal
         open={Boolean(overviewProjectId)}
         project={
           overviewProjectId

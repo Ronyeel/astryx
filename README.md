@@ -223,10 +223,12 @@ Bundles are written to `src-tauri/target/release/bundle/`.
 ├── src/
 │   ├── App.tsx                       Desktop workbench shell
 │   ├── components/
-│   │   ├── AIWorkspace.tsx           Location-aware multi-turn AI chat UI
-│   │   ├── AIUsageIndicator.tsx      Circular 5h/weekly quota indicator & popover
-│   │   ├── architecture-map/         Canvas constellation, Refactor Impact, Code Inspector, Language Icons
-│   │   └── workspace/                Projects manager, Project Info modal, GitHub import modal
+│   │   └── ui/                       Shared UI primitives (ErrorBoundary, Icons, LanguageIcon)
+│   ├── features/
+│   │   ├── projects/                 ProjectsView, ProjectOverviewModal, GitHubImportModal
+│   │   ├── ai/                       AIWorkspace, ChatMessageList, ChatComposer, AISignInCard, AIUsageIndicator
+│   │   └── map/                      ArchitectureMap, GraphCanvas, ExplorerSidebar, DetailsSidePanel,
+│   │                                 CodeInspector, RefactorImpactPanel, DeadCodePanel, and map hooks
 │   ├── lib/                          Typed Tauri, Supabase, Gemini, and AI quota adapters
 │   └── styles.css                    Tailwind v4 theme tokens and syntax styles
 ├── src-tauri/

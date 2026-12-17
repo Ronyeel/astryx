@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { DeadCodeReport } from '@/lib/analysis';
 import { formatBytes } from '@/lib/format';
-import { LanguageIcon } from './LanguageIcon';
+import { LanguageIcon } from '@/components/ui/LanguageIcon';
 
 type CleanupTab = 'orphans' | 'exports';
 

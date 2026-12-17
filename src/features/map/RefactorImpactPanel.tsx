@@ -5,7 +5,7 @@ import {
   type ImpactRiskLevel,
   type RefactorImpactReport,
 } from './graph-model';
-import { LanguageIcon } from './LanguageIcon';
+import { LanguageIcon } from '@/components/ui/LanguageIcon';
 
 type ImpactTab = 'files' | 'modules' | 'checklist';
 

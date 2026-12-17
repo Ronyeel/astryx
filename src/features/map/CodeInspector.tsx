@@ -8,8 +8,8 @@ import type {
 } from '@/lib/analysis';
 import { formatBytes } from '@/lib/format';
 import { dependencyRelationId } from './graph-model';
-import { ChevronIcon, CloseIcon } from './Icons';
-import { LanguageIcon } from './LanguageIcon';
+import { ChevronIcon, CloseIcon } from '@/components/ui/Icons';
+import { LanguageIcon } from '@/components/ui/LanguageIcon';
 import { tokenClassName } from './syntax-highlight';
 
 const CodeLineRow = memo(function CodeLineRow({
