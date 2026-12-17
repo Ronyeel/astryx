@@ -114,7 +114,11 @@ export default function ArchitectureMap({
   const aiActivity = useAiActivity(projectId);
   const [deadCodeReport, setDeadCodeReport] = useState<DeadCodeReport | null>(null);
   const [deadCodeLoading, setDeadCodeLoading] = useState(false);
-  const { explorerWidth, inspectorWidth, detailsWidth, resizeSeparator } = usePaneResize();
+  const { explorerWidth, inspectorWidth, detailsWidth, resizeSeparator } = usePaneResize({
+    explorerCollapsed,
+    inspectorCollapsed,
+    detailsCollapsed,
+  });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [headerSearchTarget, setHeaderSearchTarget] = useState<HTMLElement | null>(null);
@@ -1042,7 +1046,7 @@ export default function ArchitectureMap({
       )}
 
       <div
-        className="mt-2 grid min-h-0 flex-1 grid-cols-1 overflow-hidden xl:grid-cols-[var(--explorer-width)_var(--inspector-width)_minmax(360px,1fr)_var(--details-width)] 2xl:grid-cols-[var(--explorer-width)_var(--inspector-width)_minmax(400px,1fr)_var(--details-width)]"
+        className="mt-2 grid min-h-0 flex-1 grid-cols-1 overflow-hidden xl:grid-cols-[var(--explorer-width)_var(--inspector-width)_minmax(320px,1fr)_var(--details-width)]"
         style={
           {
             '--explorer-width': explorerCollapsed ? '0px' : `${explorerWidth}px`,
