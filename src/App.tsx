@@ -13,7 +13,6 @@ import {
   type AnalysisProgressEvent,
 } from '@/lib/analysis';
 import { readErrorMessage } from '@/lib/format';
-import { useAiActivity } from '@/lib/ai-activity';
 import type { MapFocusContext } from '@/lib/gemini';
 import { getAppInfo, isDesktopRuntime } from '@/lib/tauri';
 import { RefreshIcon, TabIcon } from '@/components/ui/Icons';
@@ -34,10 +33,9 @@ const GitHubImportModal = lazy(() =>
 
 type WorkspacePage = 'projects' | 'map' | 'ai';
 
-const workspacePages: { id: WorkspacePage; label: string }[] = [
+const workspacePages: { id: 'projects' | 'map'; label: string }[] = [
   { id: 'projects', label: 'Projects' },
   { id: 'map', label: 'Map' },
-  { id: 'ai', label: 'AI' },
 ];
 
 export default function App() {
@@ -65,7 +63,6 @@ export default function App() {
     id: number;
   } | null>(null);
   const projectRequestIdRef = useRef(0);
-  const aiActivity = useAiActivity(activeProject?.id);
 
   useEffect(() => {
     if (!isDesktopRuntime()) {
@@ -439,12 +436,6 @@ export default function App() {
                   className={`h-3.5 w-3.5 shrink-0 ${current ? 'text-accent' : 'text-muted-foreground group-hover:text-foreground'}`}
                 />
                 <span>{page.label}</span>
-                {page.id === 'ai' && aiActivity.active && (
-                  <span
-                    className="ai-pulse-dot h-1.5 w-1.5 rounded-full bg-foreground/70"
-                    aria-label="AI active"
-                  />
-                )}
               </button>
             );
           })}
