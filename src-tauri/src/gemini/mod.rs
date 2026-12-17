@@ -308,8 +308,20 @@ async fn explain_codebase_inner(
     .await
     .unwrap_or_default();
 
+    let uncommitted_root = project.canonical_path.clone();
+    let uncommitted = tauri::async_runtime::spawn_blocking(move || {
+        crate::live_watch::read_uncommitted_changes(&uncommitted_root)
+    })
+    .await
+    .unwrap_or_default();
+
     let mut excerpt_targets: Vec<(String, usize)> = Vec::new();
     let mut seen_targets = HashSet::new();
+    for path in uncommitted.changed_files.iter().take(2) {
+        if seen_targets.insert(path.clone()) {
+            excerpt_targets.push((path.clone(), MAX_HUB_EXCERPT_LINES));
+        }
+    }
     for path in question_matched_paths {
         if seen_targets.insert(path.clone()) {
             excerpt_targets.push((path, MAX_HUB_EXCERPT_LINES));
@@ -387,6 +399,7 @@ async fn explain_codebase_inner(
         &symbols,
         &cycles,
         &source_excerpts,
+        &uncommitted,
         selected_path.as_deref(),
         selected_folder.as_deref(),
         focus_summary.as_deref(),

@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { listen } from '@tauri-apps/api/event';
 import { getAnalysisSource, type AnalysisSource } from '@/lib/analysis';
+import { isDesktopRuntime } from '@/lib/tauri';
 
 const SOURCE_PAGE_SIZE = 180;
 const MAX_CACHED_SOURCES = 16;
@@ -25,14 +27,46 @@ export function useInspectorSource({
   const [sourceLoading, setSourceLoading] = useState(false);
   const [sourceLoadingMore, setSourceLoadingMore] = useState(false);
   const [sourceError, setSourceError] = useState<string | null>(null);
+  const [reloadTick, setReloadTick] = useState(0);
 
   const sourceRequestId = useRef(0);
   const sourceCacheRef = useRef<Map<string, AnalysisSource>>(new Map());
+  const selectedPathRef = useRef(selectedRelativePath);
+  selectedPathRef.current = selectedRelativePath;
   const citationTargetRef = useRef(citationTarget);
   citationTargetRef.current = citationTarget;
 
   useEffect(() => {
     sourceCacheRef.current.clear();
+  }, [analysisId, projectId]);
+
+  useEffect(() => {
+    if (!isDesktopRuntime()) return;
+    let active = true;
+    let unlisten: (() => void) | undefined;
+    void listen<{ projectId: string; changedPaths: string[] }>(
+      'project://files-changed',
+      ({ payload }) => {
+        if (!active || payload.projectId !== projectId) return;
+        let currentChanged = false;
+        for (const changedPath of payload.changedPaths) {
+          sourceCacheRef.current.delete(`${analysisId}:${changedPath}`);
+          if (selectedPathRef.current === changedPath) {
+            currentChanged = true;
+          }
+        }
+        if (currentChanged) {
+          setReloadTick((tick) => tick + 1);
+        }
+      },
+    ).then((fn) => {
+      if (active) unlisten = fn;
+      else fn();
+    });
+    return () => {
+      active = false;
+      unlisten?.();
+    };
   }, [analysisId, projectId]);
 
   const cacheSource = useCallback(
@@ -116,7 +150,7 @@ export function useInspectorSource({
     return () => {
       current = false;
     };
-  }, [analysisId, cacheSource, projectId, selectedRelativePath]);
+  }, [analysisId, cacheSource, projectId, reloadTick, selectedRelativePath]);
 
   // Append only missing lines when a citation targets beyond the loaded window.
   useEffect(() => {

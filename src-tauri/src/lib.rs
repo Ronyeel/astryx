@@ -15,6 +15,7 @@ mod errors;
 mod gemini;
 mod github;
 mod highlighter;
+mod live_watch;
 mod logging;
 mod oauth_callback;
 mod path_guard;
@@ -31,6 +32,7 @@ pub(crate) struct AppState {
     pub(crate) database: SqlitePool,
     pub(crate) analysis_control: Arc<analysis_control::AnalysisControl>,
     pub(crate) http_client: reqwest::Client,
+    pub(crate) live_watcher: live_watch::LiveWatcher,
 }
 
 #[derive(Serialize)]
@@ -107,6 +109,7 @@ pub fn run() {
                 database,
                 analysis_control: Arc::new(analysis_control::AnalysisControl::default()),
                 http_client,
+                live_watcher: live_watch::LiveWatcher::default(),
             });
             Ok(())
         })
@@ -133,6 +136,7 @@ pub fn run() {
             gemini::explain_codebase,
             github::github_list_repos,
             github::import_github_repo,
+            live_watch::watch_project,
             oauth_callback::start_oauth_callback_server
         ])
         .run(tauri::generate_context!())

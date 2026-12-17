@@ -28,11 +28,13 @@ pub(super) struct SourceExcerpt {
     pub truncated: bool,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn make_context(
     graph: &crate::analysis_store::AnalysisGraphSnapshot,
     symbols: &[crate::analysis_store::AnalysisSymbolItem],
     cycles: &[Vec<String>],
     source_excerpts: &[(SourceExcerpt, usize)],
+    uncommitted: &crate::live_watch::UncommittedChanges,
     selected_path: Option<&str>,
     selected_folder: Option<&str>,
     focus_summary: Option<&str>,
@@ -119,6 +121,24 @@ pub(super) fn make_context(
                 valid_paths.insert(path.clone());
             }
             context.push_str(&format!("cycle_{}: {}\n", idx + 1, group.join(" <-> ")));
+        }
+    }
+
+    if !uncommitted.is_empty() {
+        context.push_str("\nUNCOMMITTED / PRE-COMMIT WORKING TREE CHANGES (live on disk):\n");
+        for line in &uncommitted.status_lines {
+            context.push_str(&format!("{line}\n"));
+        }
+        for path in &uncommitted.changed_files {
+            valid_paths.insert(path.clone());
+        }
+        if !uncommitted.diff_excerpt.trim().is_empty() {
+            context.push_str("\nPRE-COMMIT DIFF (git diff HEAD):\n");
+            context.push_str(uncommitted.diff_excerpt.trim_end());
+            context.push('\n');
+            if uncommitted.diff_truncated {
+                context.push_str("... [diff truncated]\n");
+            }
         }
     }
 

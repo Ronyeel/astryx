@@ -2,7 +2,14 @@ import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
-import { addProject, listProjects, openProject, removeProject, type Project } from '@/lib/projects';
+import {
+  addProject,
+  listProjects,
+  openProject,
+  removeProject,
+  watchProject,
+  type Project,
+} from '@/lib/projects';
 import {
   analyzeProject,
   cancelAnalysis,
@@ -299,6 +306,58 @@ export default function App() {
   const isAiPage = activePage === 'ai';
   const isFullHeightPage = isMapPage || isAiPage;
   const isScanningActiveProject = Boolean(activeProject && analysisProjectId === activeProject.id);
+
+  const liveRescanRef = useRef<{
+    busy: boolean;
+    scanning: boolean;
+    run: (projectId: string) => void;
+  }>({
+    busy: false,
+    scanning: false,
+    run: () => undefined,
+  });
+  liveRescanRef.current = {
+    busy,
+    scanning: Boolean(analysisProjectId),
+    run: (projectId: string) => {
+      void handleAnalyzeProject(projectId);
+    },
+  };
+
+  useEffect(() => {
+    if (!isDesktopRuntime()) return;
+    const projectId = activeProject?.id ?? null;
+    void watchProject(projectId).catch(() => undefined);
+    if (!projectId) return;
+
+    let active = true;
+    let unlisten: (() => void) | undefined;
+    let rescanTimer: number | null = null;
+
+    void listen<{ projectId: string; changedPaths: string[] }>(
+      'project://files-changed',
+      ({ payload }) => {
+        if (!active || payload.projectId !== projectId) return;
+        void import('@/lib/gemini').then((module) => module.clearExplanationCache());
+        if (rescanTimer !== null) window.clearTimeout(rescanTimer);
+        rescanTimer = window.setTimeout(() => {
+          rescanTimer = null;
+          if (!active || liveRescanRef.current.busy || liveRescanRef.current.scanning) return;
+          liveRescanRef.current.run(projectId);
+        }, 1200);
+      },
+    ).then((fn) => {
+      if (active) unlisten = fn;
+      else fn();
+    });
+
+    return () => {
+      active = false;
+      if (rescanTimer !== null) window.clearTimeout(rescanTimer);
+      unlisten?.();
+      void watchProject(null).catch(() => undefined);
+    };
+  }, [activeProject?.id]);
 
   useEffect(() => {
     const pageLabel = workspacePages.find((page) => page.id === activePage)?.label ?? 'Projects';

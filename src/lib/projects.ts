@@ -24,3 +24,7 @@ export function openProject(id: string): Promise<Project> {
 export function removeProject(id: string): Promise<void> {
   return invoke<void>('remove_project', { id });
 }
+
+export function watchProject(projectId: string | null): Promise<void> {
+  return invoke<void>('watch_project', { projectId });
+}
