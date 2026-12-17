@@ -137,8 +137,8 @@ export function CallGraphPanel({
     >
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <h4 id="call-graph-heading" className="text-xs font-semibold text-muted-foreground">
-            Call Graph
+          <h4 id="call-graph-heading" className="text-xs font-semibold text-foreground">
+            Function Calls
           </h4>
           {callGraph && (
             <span className="tabular-nums text-[11px] text-muted-foreground">
@@ -153,8 +153,8 @@ export function CallGraphPanel({
         >
           {(
             [
-              ['symbols', 'Symbols'],
-              ['trace', 'Trace'],
+              ['symbols', 'Functions'],
+              ['trace', 'Trace path'],
             ] as const
           ).map(([id, label]) => (
             <button
@@ -177,12 +177,11 @@ export function CallGraphPanel({
 
       {loadingGraph ? (
         <p className="mt-2.5 text-xs text-muted-foreground" role="status">
-          Loading symbol call graph…
+          Loading function calls…
         </p>
       ) : !callGraph || (callGraph.symbols.length === 0 && totalEdges === 0) ? (
         <p className="mt-2 text-xs text-muted-foreground">
-          No symbol-level calls recorded for this file. Rescan if this snapshot was created before
-          call-graph indexing.
+          No function calls found yet. Click Rescan to index calls.
         </p>
       ) : tab === 'symbols' ? (
         <div className="mt-2.5 space-y-2.5">
@@ -211,7 +210,7 @@ export function CallGraphPanel({
                       </span>
                     </span>
                     <span className="shrink-0 tabular-nums text-[10px] text-muted-foreground">
-                      {sym.callerCount} in / {sym.calleeCount} out
+                      {sym.callerCount} callers, {sym.calleeCount} calls
                     </span>
                   </button>
                 );
@@ -390,10 +389,10 @@ export function CallGraphPanel({
                   >
                     <p className="text-[10px] font-medium text-muted-foreground">
                       {chain.direction === 'trace'
-                        ? `Path ${chainIdx + 1} (${chain.steps.length - 1} hops)`
+                        ? `Path ${chainIdx + 1} (${chain.steps.length - 1} ${chain.steps.length - 1 === 1 ? 'step' : 'steps'})`
                         : chain.direction === 'downstream'
-                          ? 'Downstream flow'
-                          : 'Upstream flow'}
+                          ? 'Calls from here'
+                          : 'Called from'}
                     </p>
                     <ol className="mt-1.5 space-y-1">
                       {chain.steps.map((step, stepIdx) => (

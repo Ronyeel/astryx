@@ -661,19 +661,19 @@ function EmptyStarterPrompts({
         {highlightedEdge ? (
           <>
             <StarterChip
-              title="Explain this dependency"
+              title="Explain this connection"
               detail={`${highlightedEdge.fromPath.split('/').at(-1)} → ${highlightedEdge.toPath.split('/').at(-1)}`}
               disabled={loading}
               onClick={() =>
                 onSend(
-                  `Explain why ${highlightedEdge.fromPath} imports ${highlightedEdge.toPath} and what symbols cross this boundary.`,
+                  `Explain why ${highlightedEdge.fromPath} imports ${highlightedEdge.toPath} and what crosses this boundary.`,
                   'architecture',
                 )
               }
             />
             <StarterChip
-              title="Check coupling risk"
-              detail="Is this link clean or tightly coupled?"
+              title="Review this connection"
+              detail="Check if these files are too tightly coupled"
               disabled={loading}
               onClick={() =>
                 onSend(

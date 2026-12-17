@@ -148,13 +148,13 @@ export function ExplorerSidebar({
           )}
 
           <div>
-            <h4 className="text-[11px] font-medium text-muted-foreground">Connectivity</h4>
+            <h4 className="text-[11px] font-medium text-muted-foreground">Connections</h4>
             <div className="mt-2 grid grid-cols-3 gap-1">
               {(
                 [
                   [0, 'All'],
-                  [1, 'Linked'],
-                  [3, 'Hubs 3+'],
+                  [1, 'Connected'],
+                  [3, '3+ links'],
                 ] as const
               ).map(([minDeg, label]) => (
                 <button
@@ -175,7 +175,7 @@ export function ExplorerSidebar({
           </div>
 
           <div className="border-t border-border pt-3">
-            <h4 className="text-[11px] font-medium text-muted-foreground">Nodes</h4>
+            <h4 className="text-[11px] font-medium text-muted-foreground">Show on map</h4>
             <label className="mt-1.5 flex cursor-pointer items-center justify-between rounded px-2 py-1.5 text-muted-foreground hover:bg-background hover:text-foreground">
               <span className="flex items-center gap-2">
                 <span className="h-2 w-2 rounded-full bg-accent" />
@@ -249,7 +249,7 @@ export function ExplorerSidebar({
           </div>
 
           <div className="border-t border-border pt-3">
-            <h4 className="text-[11px] font-medium text-muted-foreground">Edges</h4>
+            <h4 className="text-[11px] font-medium text-muted-foreground">Links</h4>
             <label className="mt-1.5 flex cursor-pointer items-center justify-between gap-2 rounded px-2 py-1.5 text-muted-foreground hover:bg-background hover:text-foreground">
               <span className="flex items-center gap-2">
                 <span
@@ -307,7 +307,7 @@ export function ExplorerSidebar({
           </div>
 
           <div className="border-t border-border pt-3">
-            <h4 className="text-[11px] font-medium text-muted-foreground">Focus depth</h4>
+            <h4 className="text-[11px] font-medium text-muted-foreground">Link depth</h4>
             <div className="mt-2 grid grid-cols-3 gap-1">
               {([0, 1, 2, 3, 5] as const).map((depth) => (
                 <button
@@ -318,7 +318,7 @@ export function ExplorerSidebar({
                   onClick={() => onFocusDepthChange(depth)}
                   className={`rounded px-1.5 py-1.5 text-[11px] ${focusDepth === depth ? 'bg-background text-foreground ring-1 ring-border-strong' : 'text-muted-foreground hover:bg-background'} disabled:cursor-not-allowed disabled:opacity-40`}
                 >
-                  {depth === 0 ? 'All' : `${depth} ${depth === 1 ? 'hop' : 'hops'}`}
+                  {depth === 0 ? 'All' : `${depth} ${depth === 1 ? 'step' : 'steps'}`}
                 </button>
               ))}
             </div>
@@ -329,7 +329,7 @@ export function ExplorerSidebar({
                 onClick={onShowOverview}
                 className={`rounded px-2.5 py-1 text-[11px] ${!focusedPath ? 'bg-background text-foreground ring-1 ring-border' : 'text-muted-foreground hover:bg-background'}`}
               >
-                Overview
+                Full map
               </button>
               <button
                 type="button"

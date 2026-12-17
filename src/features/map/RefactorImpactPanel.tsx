@@ -106,7 +106,7 @@ export function RefactorImpactPanel({
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
           <h4 id="refactor-impact-heading" className="text-xs font-semibold text-foreground">
-            Refactor Impact
+            Change Impact
           </h4>
           <span
             className={`shrink-0 rounded border px-1.5 py-0.5 text-[10px] font-medium ${riskStyle.badge}`}
@@ -124,7 +124,7 @@ export function RefactorImpactPanel({
               : 'border-border bg-background text-muted-foreground hover:border-border-strong hover:text-foreground'
           }`}
         >
-          {impactLensActive ? 'Showing map' : 'Show on map'}
+          {impactLensActive ? 'Highlighted' : 'Highlight'}
         </button>
       </div>
 
@@ -137,22 +137,22 @@ export function RefactorImpactPanel({
           />
         </div>
         <span className="shrink-0 font-mono text-[10px] tabular-nums text-muted-foreground">
-          {report.blastPercentage}% of repo
+          {report.blastPercentage}% of files
         </span>
       </div>
 
       {/* 4 compact metrics */}
       <div className="mt-2.5 grid grid-cols-4 gap-1 rounded-md border border-border bg-background p-1.5 text-center">
         <MetricCell label="Direct" value={report.directCount} accent={report.directCount > 0} />
-        <MetricCell label="Ripple" value={report.transitiveCount} />
-        <MetricCell label="Modules" value={report.affectedModules.length} />
+        <MetricCell label="Indirect" value={report.transitiveCount} />
+        <MetricCell label="Folders" value={report.affectedModules.length} />
         <MetricCell label="Entries" value={report.entryPoints.length} />
       </div>
 
       {/* Circular dependency alert */}
       {report.cyclePeers.length > 0 && (
         <div className="mt-2 rounded border border-amber-500/30 bg-amber-950/20 px-2.5 py-1.5 text-[11px] leading-4 text-amber-200">
-          In a dependency cycle with{' '}
+          Circular dependency with{' '}
           <span className="font-mono">
             {report.cyclePeers
               .slice(0, 2)

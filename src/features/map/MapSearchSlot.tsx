@@ -58,7 +58,7 @@ export function MapSearchSlot({
             onFocus={() => onQuickJumpOpenChange(true)}
             onBlur={() => window.setTimeout(() => onQuickJumpOpenChange(false), 140)}
             onChange={(event) => onQueryChange(event.target.value)}
-            placeholder="Jump to file or node (Ctrl+K)…"
+            placeholder="Search files (Ctrl+K)…"
             autoComplete="off"
           />
           <button
@@ -99,7 +99,8 @@ export function MapSearchSlot({
                   </span>
                 </span>
                 <span className="shrink-0 tabular-nums text-[11px] text-muted-foreground">
-                  {file.inDegree} in, {file.outDegree} out
+                  {file.inDegree + file.outDegree}{' '}
+                  {file.inDegree + file.outDegree === 1 ? 'link' : 'links'}
                 </span>
               </button>
             </li>

@@ -111,7 +111,7 @@ export function DeadCodePanel({
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
           <h4 id="cleanup-heading" className="text-xs font-semibold text-foreground">
-            Cleanup
+            Unused Code
           </h4>
           {report && (
             <span className="shrink-0 rounded border border-border bg-background px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-muted-foreground">
@@ -129,23 +129,23 @@ export function DeadCodePanel({
               : 'border-border bg-background text-muted-foreground hover:border-border-strong hover:text-foreground'
           }`}
         >
-          {cleanupLensActive ? 'Showing map' : 'Show on map'}
+          {cleanupLensActive ? 'Highlighted' : 'Highlight'}
         </button>
       </div>
 
       {loading && !report ? (
         <p className="mt-2.5 text-xs text-muted-foreground" role="status">
-          Scanning for unreachable files and unused exports…
+          Checking for unused files and exports…
         </p>
       ) : !report ? (
         <p className="mt-2.5 text-xs text-muted-foreground">
-          Cleanup scan is unavailable for this snapshot.
+          Unused code check is unavailable for this scan.
         </p>
       ) : (
         <>
           <div className="mt-2.5 grid grid-cols-3 gap-1 rounded-md border border-border bg-background p-1.5 text-center">
             <SummaryCell
-              label="Orphan files"
+              label="Unused files"
               value={report.totalOrphanCount.toLocaleString()}
               highlight={report.totalOrphanCount > 0}
             />
@@ -154,21 +154,20 @@ export function DeadCodePanel({
               value={report.totalUnusedExportCount.toLocaleString()}
               highlight={report.totalUnusedExportCount > 0}
             />
-            <SummaryCell label="Reclaimable" value={formatBytes(report.totalOrphanBytes)} />
+            <SummaryCell label="Size" value={formatBytes(report.totalOrphanBytes)} />
           </div>
 
           {selectedFileStats && (
             <p className="mt-2 rounded border border-border bg-background px-2.5 py-1.5 text-[11px] text-muted-foreground">
               {selectedFileStats.isOrphan
-                ? 'Selected file has no local callers outside entry/test paths.'
-                : `${selectedFileStats.exportsCount} unused export${selectedFileStats.exportsCount === 1 ? '' : 's'} in selected file.`}
+                ? 'No other files import this file.'
+                : `${selectedFileStats.exportsCount} unused export${selectedFileStats.exportsCount === 1 ? '' : 's'} in this file.`}
             </p>
           )}
 
           {totalFindings === 0 ? (
             <p className="mt-2.5 text-xs leading-5 text-muted-foreground">
-              No unreachable files or unused exports detected across{' '}
-              {report.totalExportsChecked.toLocaleString()} checked exports.
+              No unused files or exports found.
             </p>
           ) : (
             <>

@@ -258,26 +258,26 @@ export function DetailsSidePanel({
                     <span className="tabular-nums">{formatBytes(selected.sizeBytes)}</span>
                   </p>
                   <dl className="mt-3 space-y-2 border-t border-border pt-3 text-xs">
-                    <MapCount label="Source lines" value={source?.lineCount ?? 0} />
-                    <MapCount label="Imported by" value={selected.inDegree} />
-                    <MapCount label="Imports" value={selected.outDegree} />
+                    <MapCount label="Lines" value={source?.lineCount ?? 0} />
+                    <MapCount label="Used by" value={selected.inDegree} />
+                    <MapCount label="Uses" value={selected.outDegree} />
                   </dl>
                   {outgoingEdges.length > 0 && (
                     <RelationshipList
-                      title="Imports"
+                      title="Uses"
                       edges={outgoingEdges}
                       pathKey="toPath"
-                      emptyText="No resolved local imports from this file."
+                      emptyText="No local files imported."
                       selectedRelation={highlightedRelation}
                       onSelect={onHighlightRelationship}
                     />
                   )}
                   {incomingEdges.length > 0 && (
                     <RelationshipList
-                      title="Imported by"
+                      title="Used by"
                       edges={incomingEdges}
                       pathKey="fromPath"
-                      emptyText="No resolved local imports point to this file."
+                      emptyText="No local files import this."
                       selectedRelation={highlightedRelation}
                       onSelect={onHighlightRelationship}
                     />
@@ -313,8 +313,8 @@ export function DetailsSidePanel({
                   </details>
                 </>
               ) : (
-                <p className="mt-2 text-sm leading-5 text-muted-foreground">
-                  Choose a file or folder to see its details.
+                <p className="mt-2 text-xs leading-5 text-muted-foreground">
+                  Select a file or folder to inspect.
                 </p>
               )}
             </section>

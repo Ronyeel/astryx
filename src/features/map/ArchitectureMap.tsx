@@ -1195,10 +1195,10 @@ export default function ArchitectureMap({
               >
                 {(
                   [
-                    ['default', 'Default'],
-                    ['hotspots', 'Hotspots'],
+                    ['default', 'All'],
+                    ['hotspots', 'Most used'],
                     ['impact', 'Impact'],
-                    ['cleanup', 'Cleanup'],
+                    ['cleanup', 'Unused'],
                   ] as const
                 ).map(([lensId, lensLabel]) => {
                   const disabled = lensId === 'impact' && !blastTargetPath;
@@ -1212,7 +1212,7 @@ export default function ArchitectureMap({
                       onClick={() => setMapLens(lensId)}
                       title={
                         lensId === 'impact' && !blastTargetPath
-                          ? 'Select a file to inspect its blast radius'
+                          ? 'Select a file to see what depends on it'
                           : lensLabel
                       }
                       className={`rounded px-2 py-0.5 text-[11px] font-medium transition-colors ${

@@ -39,9 +39,8 @@ export function AISignInCard({
           <img className="h-6 w-6 object-contain" src={brandLogo} alt="" />
           <h2 className="text-base font-semibold tracking-tight">Sign in to chat with ASTRYX</h2>
         </div>
-        <p className="mt-2 text-sm leading-6 text-muted-foreground">
-          Sign in with Google or GitHub to ask read-only questions grounded in your latest local
-          scan. Source excerpts are sent only when you send a message.
+        <p className="mt-2 text-xs leading-5 text-muted-foreground">
+          Sign in to ask questions about your code, or connect your own API key below.
         </p>
         <div className="mt-5 flex flex-wrap items-center gap-2">
           <button
@@ -100,9 +99,7 @@ export function AISignInCard({
           </p>
         )}
         <div className="mt-5 border-t border-border pt-4">
-          <p className="text-xs text-muted-foreground">
-            Prefer your own Gemini, ChatGPT, Claude, OpenRouter, or local model key?
-          </p>
+          <p className="text-xs text-muted-foreground">Or use your own AI API key</p>
           <button
             className="btn btn-secondary mt-2.5 inline-flex items-center gap-1.5"
             type="button"
