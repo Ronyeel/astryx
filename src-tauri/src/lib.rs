@@ -34,6 +34,7 @@ use tauri_plugin_deep_link::DeepLinkExt;
 pub(crate) struct AppState {
     pub(crate) database: SqlitePool,
     pub(crate) analysis_control: Arc<analysis_control::AnalysisControl>,
+    pub(crate) ai_cancel_tx: tokio::sync::watch::Sender<u64>,
     pub(crate) http_client: reqwest::Client,
     pub(crate) live_watcher: live_watch::LiveWatcher,
 }
@@ -110,9 +111,11 @@ pub fn run() {
                 .timeout(Duration::from_secs(50))
                 .build()?;
             tracing::info!("ASTRYX local database initialized");
+            let (ai_cancel_tx, _) = tokio::sync::watch::channel(0u64);
             app.manage(AppState {
                 database,
                 analysis_control: Arc::new(analysis_control::AnalysisControl::default()),
+                ai_cancel_tx,
                 http_client,
                 live_watcher: live_watch::LiveWatcher::default(),
             });
@@ -145,6 +148,7 @@ pub fn run() {
             ai_providers::set_active_ai_provider,
             ai_providers::test_ai_provider,
             gemini::explain_codebase,
+            gemini::cancel_ai_request,
             github::github_list_repos,
             github::import_github_repo,
             live_watch::watch_project,

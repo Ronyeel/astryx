@@ -129,6 +129,13 @@ pub(super) fn emit_ai_activity(
 }
 
 #[tauri::command]
+pub fn cancel_ai_request(state: State<'_, AppState>) {
+    state.ai_cancel_tx.send_modify(|generation| {
+        *generation = generation.wrapping_add(1);
+    });
+}
+
+#[tauri::command]
 pub async fn explain_codebase(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -136,7 +143,12 @@ pub async fn explain_codebase(
 ) -> Result<GeminiExplanation, String> {
     let project_id = request.project_id.clone();
     let analysis_id = request.analysis_id.clone();
-    let result = explain_codebase_inner(&app, &state, request).await;
+    let mut cancel_rx = state.ai_cancel_tx.subscribe();
+    let start_gen = *cancel_rx.borrow();
+    let result = tokio::select! {
+        res = explain_codebase_inner(&app, &state, request) => res,
+        _ = cancel_rx.wait_for(|&generation| generation != start_gen) => Err("Request cancelled.".to_owned()),
+    };
     emit_ai_activity(
         &app,
         &project_id,

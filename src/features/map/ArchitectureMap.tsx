@@ -379,10 +379,6 @@ export default function ArchitectureMap({
     }
     return ids;
   }, [aiTargetSet]);
-  const aiActiveScanRange =
-    aiActivity.active && selected && aiActivity.readingFile === selected.relativePath
-      ? aiActivity.readingRange
-      : null;
   const maxFileDegree = useMemo(() => {
     let max = 0;
     for (const file of filteredFiles) {
@@ -1153,8 +1149,6 @@ export default function ArchitectureMap({
               sourceLoadingMore={sourceLoadingMore}
               sourceError={sourceError}
               outgoingEdges={outgoingEdges}
-              aiReadingPaths={aiTargetSet}
-              aiScanRange={aiActiveScanRange}
               onSelectTab={(tab) => {
                 chooseFile(tab.relativePath, tab.language);
               }}
@@ -1387,8 +1381,6 @@ export default function ArchitectureMap({
           outgoingEdges={outgoingEdges}
           incomingEdges={incomingEdges}
           highlightedRelation={highlightedRelation}
-          aiTargetSet={aiTargetSet}
-          aiActiveScanRange={aiActiveScanRange}
           refactorImpact={refactorImpact}
           deadCodeReport={deadCodeReport}
           deadCodeLoading={deadCodeLoading}

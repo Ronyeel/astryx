@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import brandLogo from '@/assets/brand/astryx-logo.webp';
 import { KeyIcon, MinimizeIcon } from '@/components/ui/Icons';
-import { useAiActivity } from '@/lib/ai-activity';
+import { publishAiActivity, useAiActivity, type AiActivityStep } from '@/lib/ai-activity';
 import {
   getActiveProviderSummary,
   getCachedAiProvidersState,
@@ -14,6 +14,7 @@ import type { ScannedFile } from '@/lib/analysis';
 import { searchAnalysisFiles } from '@/lib/analysis';
 import { readErrorMessage } from '@/lib/format';
 import {
+  cancelAiRequest,
   clearExplanationCache,
   clearPersistedChatThread,
   describeMapFocus,
@@ -108,10 +109,17 @@ export function AIWorkspace({
   const questionInputRef = useRef<HTMLTextAreaElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const askRequestIdRef = useRef(0);
+  const activeStepsRef = useRef<AiActivityStep[]>([]);
   const mapSelectedPathRef = useRef(mapSelectedPath);
   mapSelectedPathRef.current = mapSelectedPath;
   const mapFocusRef = useRef(mapFocus);
   mapFocusRef.current = mapFocus;
+
+  useEffect(() => {
+    if (loading && aiActivity.active && aiActivity.steps.length > 0) {
+      activeStepsRef.current = aiActivity.steps;
+    }
+  }, [aiActivity.active, aiActivity.steps, loading]);
 
   function clearAuthTimeout() {
     if (authTimeoutRef.current !== null) {
@@ -335,7 +343,9 @@ export function AIWorkspace({
       threadStore.clear();
       draftStore.clear();
       askRequestIdRef.current += 1;
+      activeStepsRef.current = [];
       setLoading(false);
+      void cancelAiRequest().catch(() => undefined);
       setMessages([]);
     } catch (reason) {
       setAuthError(readError(reason));
@@ -407,6 +417,7 @@ export function AIWorkspace({
       setMode('auto');
     }
     setFilePickerOpen(false);
+    activeStepsRef.current = [];
     setLoading(true);
 
     try {
@@ -420,9 +431,16 @@ export function AIWorkspace({
         question: promptText,
       });
       if (requestId === askRequestIdRef.current) {
+        const analyzedSteps =
+          activeStepsRef.current.length > 0 ? [...activeStepsRef.current] : undefined;
         setMessages((prev) => [
           ...prev,
-          { id: `a-${Date.now()}-${requestId}`, role: 'assistant', answer: result },
+          {
+            id: `a-${Date.now()}-${requestId}`,
+            role: 'assistant',
+            answer: result,
+            analyzedSteps,
+          },
         ]);
       }
     } catch (reason) {
@@ -440,14 +458,36 @@ export function AIWorkspace({
       }
     } finally {
       if (requestId === askRequestIdRef.current) {
+        activeStepsRef.current = [];
         setLoading(false);
         questionInputRef.current?.focus();
       }
     }
   }
 
-  function startNewChat() {
+  function stopRequest() {
+    if (!loading) return;
     askRequestIdRef.current += 1;
+    activeStepsRef.current = [];
+    setLoading(false);
+    publishAiActivity({
+      projectId,
+      analysisId,
+      active: false,
+      kind: 'done',
+      target: null,
+      label: 'Stopped',
+    });
+    void cancelAiRequest().catch(() => undefined);
+    questionInputRef.current?.focus();
+  }
+
+  function startNewChat() {
+    if (loading) {
+      void cancelAiRequest().catch(() => undefined);
+    }
+    askRequestIdRef.current += 1;
+    activeStepsRef.current = [];
     setLoading(false);
     setMessages([]);
     setQuestion('');
@@ -636,6 +676,7 @@ export function AIWorkspace({
         onSelectFile={selectFile}
         onClearFocusScope={clearFocusScope}
         onSend={() => void sendMessage()}
+        onStop={stopRequest}
       />
 
       <AIProviderModal

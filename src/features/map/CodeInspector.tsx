@@ -1,5 +1,4 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
-import type { AiScanRange } from '@/lib/ai-activity';
 import type {
   AnalysisGraph,
   AnalysisGraphNode,
@@ -16,13 +15,11 @@ const CodeLineRow = memo(function CodeLineRow({
   line,
   isImport,
   isCitation,
-  isAiScanned,
   lineRef,
 }: {
   line: HighlightedSourceLine;
   isImport: boolean;
   isCitation: boolean;
-  isAiScanned: boolean;
   lineRef?: React.RefObject<HTMLLIElement | null>;
 }) {
   return (
@@ -31,18 +28,12 @@ const CodeLineRow = memo(function CodeLineRow({
       className={`grid grid-cols-[3rem_minmax(0,1fr)] border-l-2 pr-4 transition-colors ${
         isCitation
           ? 'border-amber-400 bg-amber-950/45'
-          : isAiScanned
-            ? 'border-border-strong bg-white/[0.04]'
-            : isImport
-              ? 'border-accent/80 bg-accent/[0.06] hover:bg-accent/[0.1]'
-              : 'border-transparent hover:bg-white/[0.025]'
+          : isImport
+            ? 'border-accent/80 bg-accent/[0.06] hover:bg-accent/[0.1]'
+            : 'border-transparent hover:bg-white/[0.025]'
       }`}
     >
-      <span
-        className={`select-none border-r border-border/50 pr-2.5 text-right text-[11px] tabular-nums ${
-          isAiScanned ? 'text-foreground/85' : 'text-muted-foreground/65'
-        }`}
-      >
+      <span className="select-none border-r border-border/50 pr-2.5 text-right text-[11px] tabular-nums text-muted-foreground/65">
         {line.lineNumber}
       </span>
       <code className="whitespace-pre pl-3 text-[#d4d4d4]">
@@ -66,8 +57,6 @@ export function CodeInspector({
   sourceLoadingMore,
   sourceError,
   outgoingEdges,
-  aiReadingPaths,
-  aiScanRange = null,
   onSelectTab,
   onCloseTab,
   onCloseAllTabs,
@@ -82,8 +71,6 @@ export function CodeInspector({
   sourceLoadingMore: boolean;
   sourceError: string | null;
   outgoingEdges: AnalysisGraph['edges'];
-  aiReadingPaths?: ReadonlySet<string> | null;
-  aiScanRange?: AiScanRange | null;
   onSelectTab?: (tab: AnalysisGraphNode) => void;
   onCloseTab?: (relativePath: string) => void;
   onCloseAllTabs?: () => void;
@@ -91,7 +78,6 @@ export function CodeInspector({
   onCollapse?: () => void;
 }) {
   const citationRef = useRef<HTMLLIElement | null>(null);
-  const scanStartRef = useRef<HTMLLIElement | null>(null);
   const tabListRef = useRef<HTMLDivElement | null>(null);
   const activeTabRef = useRef<HTMLDivElement | null>(null);
   const [copiedPath, setCopiedPath] = useState(false);
@@ -128,18 +114,6 @@ export function CodeInspector({
   }, [citationLine, selected, source, renderedLineCount]);
 
   useEffect(() => {
-    if (aiScanRange && !citationLine) {
-      scanStartRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }
-  }, [aiScanRange, citationLine, selected?.relativePath, renderedLineCount]);
-
-  const effectiveScanEnd = aiScanRange
-    ? source
-      ? Math.min(aiScanRange.endLine, source.lineCount)
-      : aiScanRange.endLine
-    : null;
-
-  useEffect(() => {
     activeTabRef.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [selected?.relativePath, tabs.length]);
 
@@ -169,7 +143,6 @@ export function CodeInspector({
               const parentDir = duplicateNames.has(tabFileName)
                 ? tab.relativePath.split('/').slice(-2, -1)[0]
                 : undefined;
-              const isTabAiReading = Boolean(aiReadingPaths?.has(tab.relativePath));
 
               return (
                 <div
@@ -216,9 +189,6 @@ export function CodeInspector({
                       <span className="truncate font-mono text-[10px] text-muted-foreground/70">
                         {parentDir}/
                       </span>
-                    )}
-                    {isTabAiReading && (
-                      <span className="ai-spinner ml-0.5 shrink-0" aria-label="Reading file" />
                     )}
                   </button>
                   {onCloseTab && (
@@ -302,14 +272,6 @@ export function CodeInspector({
               ))}
             </nav>
             <div className="flex shrink-0 items-center gap-2">
-              {aiScanRange && effectiveScanEnd !== null && (
-                <span className="inline-flex items-center gap-1.5 font-mono text-[10px] text-muted-foreground">
-                  <span className="ai-spinner" aria-hidden="true" />
-                  <span>
-                    L{aiScanRange.startLine}–{effectiveScanEnd}
-                  </span>
-                </span>
-              )}
               <span className="tabular-nums text-[10px] text-muted-foreground">
                 {source
                   ? `${source.lineCount.toLocaleString()} lines`
@@ -346,22 +308,13 @@ export function CodeInspector({
                   {source.lines.map((line) => {
                     const isImport = line.isImportOrExport && importLines.has(line.lineNumber);
                     const isCitation = citationLine === line.lineNumber;
-                    const isAiScanned = Boolean(
-                      aiScanRange &&
-                      line.lineNumber >= aiScanRange.startLine &&
-                      line.lineNumber <= (effectiveScanEnd ?? aiScanRange.endLine),
-                    );
-                    const isScanAnchor = Boolean(
-                      aiScanRange && line.lineNumber === aiScanRange.startLine,
-                    );
                     return (
                       <CodeLineRow
                         key={line.lineNumber}
                         line={line}
                         isImport={isImport}
                         isCitation={isCitation}
-                        isAiScanned={isAiScanned}
-                        lineRef={isCitation ? citationRef : isScanAnchor ? scanStartRef : undefined}
+                        lineRef={isCitation ? citationRef : undefined}
                       />
                     );
                   })}

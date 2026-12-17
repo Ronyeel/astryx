@@ -51,8 +51,6 @@ interface DetailsSidePanelProps {
   outgoingEdges: AnalysisGraphEdge[];
   incomingEdges: AnalysisGraphEdge[];
   highlightedRelation: string | null;
-  aiTargetSet: Set<string> | null;
-  aiActiveScanRange: { startLine: number; endLine: number } | null;
   refactorImpact: RefactorImpactReport | null;
   deadCodeReport: DeadCodeReport | null;
   deadCodeLoading: boolean;
@@ -96,8 +94,6 @@ export function DetailsSidePanel({
   outgoingEdges,
   incomingEdges,
   highlightedRelation,
-  aiTargetSet,
-  aiActiveScanRange,
   refactorImpact,
   deadCodeReport,
   deadCodeLoading,
@@ -300,8 +296,6 @@ export function DetailsSidePanel({
                         sourceLoadingMore={sourceLoadingMore}
                         sourceError={sourceError}
                         outgoingEdges={outgoingEdges}
-                        aiReadingPaths={aiTargetSet}
-                        aiScanRange={aiActiveScanRange}
                         onSelectTab={(tab) => {
                           onChooseFile(tab.relativePath, tab.language);
                         }}

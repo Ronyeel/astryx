@@ -186,6 +186,10 @@
     animation: ai-breathe 1.6s ease-in-out infinite;
     will-change: opacity;
   }
+
+  .ai-step-enter {
+    animation: ai-step-in 0.2s cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
 }
 
 @keyframes ai-spin {
@@ -204,9 +208,21 @@
   }
 }
 
+@keyframes ai-step-in {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .ai-spinner,
-  .ai-pulse-dot {
+  .ai-pulse-dot,
+  .ai-step-enter {
     animation: none;
   }
 }

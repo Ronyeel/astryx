@@ -22,6 +22,7 @@ type ChatComposerProps = {
   onSelectFile: (path: string) => void;
   onClearFocusScope: () => void;
   onSend: () => void;
+  onStop: () => void;
 };
 
 export function ChatComposer({
@@ -45,6 +46,7 @@ export function ChatComposer({
   onSelectFile,
   onClearFocusScope,
   onSend,
+  onStop,
 }: ChatComposerProps) {
   return (
     <div
@@ -135,9 +137,14 @@ export function ChatComposer({
             value={question}
             onChange={(event) => onQuestionChange(event.target.value)}
             onKeyDown={(event) => {
+              if (event.key === 'Escape' && loading) {
+                event.preventDefault();
+                onStop();
+                return;
+              }
               if (event.key === 'Enter' && !event.shiftKey) {
                 event.preventDefault();
-                onSend();
+                if (!loading) onSend();
               }
             }}
             placeholder="Ask anything about your codebase… (Enter to send)"
@@ -156,16 +163,34 @@ export function ChatComposer({
               @ File
             </button>
 
-            <button
-              className="ml-auto inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-foreground text-xs font-semibold text-background transition-opacity hover:opacity-90 disabled:opacity-35"
-              type="button"
-              aria-label={loading ? 'Sending message' : 'Send message'}
-              title="Send (Enter)"
-              disabled={loading}
-              onClick={onSend}
-            >
-              ↑
-            </button>
+            {loading ? (
+              <button
+                className="ml-auto inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-border-strong bg-background text-foreground transition-colors hover:border-rose-400/50 hover:bg-rose-950/35 hover:text-rose-200"
+                type="button"
+                aria-label="Stop generating"
+                title="Stop (Esc)"
+                onClick={onStop}
+              >
+                <svg
+                  className="h-2.5 w-2.5"
+                  viewBox="0 0 10 10"
+                  fill="currentColor"
+                  aria-hidden="true"
+                >
+                  <rect x="1" y="1" width="8" height="8" rx="1.5" />
+                </svg>
+              </button>
+            ) : (
+              <button
+                className="ml-auto inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-foreground text-xs font-semibold text-background transition-opacity hover:opacity-90 disabled:opacity-35"
+                type="button"
+                aria-label="Send message"
+                title="Send (Enter)"
+                onClick={onSend}
+              >
+                ↑
+              </button>
+            )}
           </div>
         </div>
       </div>

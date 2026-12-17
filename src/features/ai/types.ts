@@ -1,3 +1,4 @@
+import type { AiActivityStep } from '@/lib/ai-activity';
 import type { GeminiExplanation, GeminiMode } from '@/lib/gemini';
 
 export type ChatMessage =
@@ -13,6 +14,7 @@ export type ChatMessage =
       id: string;
       role: 'assistant';
       answer: GeminiExplanation;
+      analyzedSteps?: AiActivityStep[];
     }
   | {
       id: string;

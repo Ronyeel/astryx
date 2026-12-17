@@ -5,6 +5,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { publishAiActivity } from '@/lib/ai-activity';
 import { getActiveProviderSummary } from '@/lib/ai-providers';
+import { isDesktopRuntime } from '@/lib/tauri';
 import {
   computeAiUsage,
   formatResetCountdown,
@@ -80,6 +81,11 @@ const explanationCache = new Map<string, GeminiExplanation>();
 
 export function clearExplanationCache(): void {
   explanationCache.clear();
+}
+
+export async function cancelAiRequest(): Promise<void> {
+  if (!isDesktopRuntime()) return;
+  await invoke<void>('cancel_ai_request');
 }
 
 export function getPersistedChatThread<T>(projectId: string): Promise<T[]> {

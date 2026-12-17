@@ -26,6 +26,8 @@ export interface AiActivityStep {
   id: number;
   kind: AiActivityKind;
   target: string | null;
+  lineStart?: number | null;
+  lineEnd?: number | null;
   label: string;
 }
 
@@ -81,14 +83,19 @@ export function publishAiActivity(event: AiActivityEvent): void {
   const prevSteps = sameRun ? state.steps : [];
   const lastStep = prevSteps.at(-1);
   const steps =
-    lastStep && lastStep.kind === event.kind && lastStep.label === event.label
+    lastStep &&
+    lastStep.kind === event.kind &&
+    lastStep.target === event.target &&
+    lastStep.label === event.label
       ? prevSteps
       : [
-          ...prevSteps.slice(-7),
+          ...prevSteps.slice(-19),
           {
             id: ++stepCounter,
             kind: event.kind,
             target: event.target,
+            lineStart: event.lineStart ?? null,
+            lineEnd: event.lineEnd ?? null,
             label: event.label,
           },
         ];

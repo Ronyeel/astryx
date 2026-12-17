@@ -1,6 +1,6 @@
 import { Fragment, type RefObject } from 'react';
 import brandLogo from '@/assets/brand/astryx-logo.webp';
-import type { AiActivityState } from '@/lib/ai-activity';
+import type { AiActivityState, AiActivityStep } from '@/lib/ai-activity';
 import type { GeminiMode } from '@/lib/gemini';
 import type { ChatMessage } from './types';
 
@@ -68,6 +68,12 @@ export function ChatMessageList({
               <img className="h-3.5 w-3.5 object-contain" src={brandLogo} alt="" />
             </div>
             <div className="min-w-0 flex-1 space-y-3">
+              {msg.analyzedSteps && msg.analyzedSteps.length > 0 && (
+                <CompletedAnalysisTrace
+                  steps={msg.analyzedSteps}
+                  onSelectCitation={onSelectCitation}
+                />
+              )}
               <div className="space-y-2 break-words text-sm leading-6 text-foreground">
                 <FormattedExplanation text={msg.answer.explanation} />
               </div>
@@ -160,29 +166,172 @@ export function ChatMessageList({
             <img className="h-3.5 w-3.5 object-contain" src={brandLogo} alt="" />
           </div>
           <div className="min-w-0 flex-1 pt-0.5">
-            <div className="flex min-w-0 items-center gap-2">
-              <span className="ai-spinner shrink-0" aria-hidden="true" />
-              <span className="min-w-0 truncate text-xs text-foreground">
-                {aiActivity.current?.label ?? 'Inspecting codebase context…'}
-              </span>
-            </div>
-            {aiActivity.steps.length > 1 && (
-              <ul className="mt-2 space-y-1 border-l border-border pl-2.5">
-                {aiActivity.steps.slice(0, -1).map((step) => (
-                  <li
+            {aiActivity.steps.length > 0 ? (
+              <ul className="space-y-1.5">
+                {aiActivity.steps.map((step, index) => (
+                  <AnalysisStepRow
                     key={step.id}
-                    className="truncate font-mono text-[11px] text-muted-foreground/75"
-                  >
-                    {step.label}
-                  </li>
+                    step={step}
+                    active={index === aiActivity.steps.length - 1}
+                    onSelectCitation={onSelectCitation}
+                  />
                 ))}
               </ul>
+            ) : (
+              <div className="ai-step-enter flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
+                <span className="ai-spinner shrink-0" aria-hidden="true" />
+                <span className="truncate">Analyzing codebase…</span>
+              </div>
             )}
           </div>
         </div>
       )}
       <div ref={messagesEndRef} />
     </div>
+  );
+}
+
+function isNavigableFileStep(step: AiActivityStep): boolean {
+  return Boolean(
+    step.target &&
+    !step.target.endsWith('/') &&
+    (step.kind === 'read' || step.kind === 'inspect' || step.kind === 'graph'),
+  );
+}
+
+function formatStepVerb(step: AiActivityStep, active: boolean): string {
+  if (step.kind === 'read' || step.kind === 'inspect') {
+    return active ? 'Analyzing' : 'Analyzed';
+  }
+  if (step.kind === 'graph') {
+    return active ? 'Mapping' : 'Mapped';
+  }
+  if (step.kind === 'search') {
+    return active ? 'Searching' : 'Searched';
+  }
+  return active ? 'Thinking' : 'Thought';
+}
+
+function AnalysisStepRow({
+  step,
+  active,
+  onSelectCitation,
+}: {
+  step: AiActivityStep;
+  active: boolean;
+  onSelectCitation?: (path: string, line: number) => void;
+}) {
+  const isFile = isNavigableFileStep(step);
+  const filePath = isFile && step.target ? step.target : null;
+  const fileName = filePath ? (filePath.split('/').at(-1) ?? filePath) : null;
+  const lineRange =
+    filePath && step.lineStart && step.lineEnd
+      ? `L${step.lineStart}–${step.lineEnd}`
+      : filePath && step.lineStart
+        ? `L${step.lineStart}`
+        : null;
+
+  return (
+    <li className="ai-step-enter flex min-w-0 items-center gap-2 text-xs">
+      {active ? (
+        <span className="ai-spinner shrink-0" aria-hidden="true" />
+      ) : (
+        <svg
+          className="h-3 w-3 shrink-0 text-muted-foreground/75"
+          viewBox="0 0 16 16"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M3.5 8.5 6.5 11.5 12.5 4.5" />
+        </svg>
+      )}
+      {filePath && fileName ? (
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+          <span className={active ? 'text-foreground' : 'text-muted-foreground'}>
+            {formatStepVerb(step, active)}
+          </span>
+          {onSelectCitation ? (
+            <button
+              type="button"
+              title={filePath}
+              onClick={() => onSelectCitation(filePath, step.lineStart ?? 1)}
+              className="inline-flex max-w-full items-center gap-1 rounded border border-border bg-card-subtle px-1.5 py-0.5 font-mono text-[11px] text-accent transition-colors hover:border-border-strong hover:bg-card"
+            >
+              <span className="truncate">{fileName}</span>
+              {lineRange && (
+                <span className="shrink-0 text-[10px] text-muted-foreground/80">{lineRange}</span>
+              )}
+            </button>
+          ) : (
+            <span
+              title={filePath}
+              className="inline-flex max-w-full items-center gap-1 rounded border border-border bg-card-subtle px-1.5 py-0.5 font-mono text-[11px] text-foreground"
+            >
+              <span className="truncate">{fileName}</span>
+              {lineRange && (
+                <span className="shrink-0 text-[10px] text-muted-foreground/80">{lineRange}</span>
+              )}
+            </span>
+          )}
+        </div>
+      ) : (
+        <span
+          className={`min-w-0 truncate ${active ? 'text-foreground' : 'text-muted-foreground/80'}`}
+        >
+          {step.label}
+        </span>
+      )}
+    </li>
+  );
+}
+
+function CompletedAnalysisTrace({
+  steps,
+  onSelectCitation,
+}: {
+  steps: AiActivityStep[];
+  onSelectCitation?: (path: string, line: number) => void;
+}) {
+  const uniqueFiles = new Set(
+    steps.filter(isNavigableFileStep).map((step) => step.target as string),
+  );
+  const summary =
+    uniqueFiles.size > 0
+      ? `Analyzed ${uniqueFiles.size} ${uniqueFiles.size === 1 ? 'file' : 'files'}`
+      : `${steps.length} ${steps.length === 1 ? 'step' : 'steps'}`;
+
+  return (
+    <details className="group rounded-lg border border-border/80 bg-card/50 px-2.5 py-1.5">
+      <summary className="flex cursor-pointer list-none items-center gap-1.5 text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground [&::-webkit-details-marker]:hidden">
+        <svg
+          className="h-3 w-3 shrink-0 transition-transform group-open:rotate-90"
+          viewBox="0 0 16 16"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.6"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M6 4l4 4-4 4" />
+        </svg>
+        <span>{summary}</span>
+      </summary>
+      <ul className="mt-2 space-y-1.5 border-l border-border/80 pl-2.5">
+        {steps.map((step) => (
+          <AnalysisStepRow
+            key={step.id}
+            step={step}
+            active={false}
+            onSelectCitation={onSelectCitation}
+          />
+        ))}
+      </ul>
+    </details>
   );
 }
 
