@@ -6,7 +6,7 @@
 
 **Local-first, high-performance code intelligence for multi-language repositories.**
 
-Explore architecture as an interactive constellation map, measure multi-hop refactor blast radius in milliseconds, and inspect code with a native Rust analysis engine — designed to run smoothly on modest hardware.
+Explore architecture as an interactive constellation map, trace function-to-function call chains, measure change impact in milliseconds, and inspect code with a native Rust engine — designed to run smoothly on modest hardware.
 
 [![CI](https://github.com/Ronyeel/astryx/actions/workflows/ci.yml/badge.svg)](https://github.com/Ronyeel/astryx/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/Ronyeel/astryx?display_name=tag&color=38bdf8)](https://github.com/Ronyeel/astryx/releases)
@@ -15,7 +15,7 @@ Explore architecture as an interactive constellation map, measure multi-hop refa
 [![Rust](https://img.shields.io/badge/Rust-1.77%2B-dea584?logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3178c6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 
-[Install](#install) | [Capabilities](#capabilities) | [Architecture](#architecture) | [Privacy & Security](#privacy--security) | [Development](#development) | [Contributing](#contributing)
+[Install](#install) | [Capabilities](#capabilities) | [MCP Server](#mcp-server) | [Architecture](#architecture) | [Privacy & Security](#privacy--security) | [Development](#development) | [Contributing](#contributing)
 
 </div>
 
@@ -79,32 +79,56 @@ Downloads the latest Windows installer (`*-setup.exe` or `.msi`) for your archit
 
 ### Interactive Canvas Constellation Map
 
-- Custom zero-DOM HTML5 2D Canvas graph engine with module clustering, frustum culling, inertial panning, damped wheel zoom, multi-touch pinch zoom, and 0% idle CPU usage.
-- Three architectural lenses: **Default**, **Hotspots** (coupling heat-map), and **Impact** (multi-hop upstream blast radius vs. downstream dependencies).
+- Custom zero-DOM HTML5 2D Canvas graph engine with subtle 12-house astrolabe geometry, module clustering, frustum culling, inertial panning, damped wheel zoom, multi-touch pinch zoom, and 0% idle CPU usage.
+- Four architectural lenses: **All**, **Most used** (coupling heat-map), **Impact** (multi-hop upstream blast radius), and **Unused** (dead code & unused exports).
 - Instant fuzzy jump (`Ctrl+K` or `/`) with smooth camera fly-to.
 
-### Refactor Impact & Blast-Radius Analysis
+### Function Calls & Execution Path Tracer
 
-- Computes a deterministic **0–100 Risk Score** (`Low`, `Moderate`, `High`, `Critical`) and percentage of the repository impacted in milliseconds with zero API calls.
-- Groups affected files by hop depth (`d=1 Direct`, `d=2 Indirect`, `d=3+ Deep`) with the exact intermediate `via` propagation file and inline `Cycle`, `Barrel`, and `Entry` flags.
-- Breaks down impacted folders/modules, generates a deterministic safety checklist, exports a ready-to-paste **Markdown PR checklist**, and integrates directly with the AI refactor planner.
+- Extracts symbol-level call edges across files (Tree-sitter AST for TS/JS, lexical call resolution for Rust, Python, Go, Java, C/C++, C#, and PHP) and persists them in local SQLite.
+- Inspect per-function callers and callees or trace shortest multi-hop execution paths (`A → B`) and upstream/downstream call flows completely offline.
 
-### Explorer & Windowed Rust Code Inspector
+### Change Impact & Unused Code Detection
 
-- VS Code-inspired file tree with genuine programming language icons, quick filtering, and collapse/expand controls.
-- Windowed syntax highlighting tokenized in Rust over only the visible line range for instant scrolling on large files.
+- Computes a deterministic **0–100 Risk Score** (`Low`, `Moderate`, `High`, `Critical`) and percentage of files impacted in milliseconds with zero API calls, flagging circular dependencies, barrel re-exports, and affected entry points.
+- Offline Rust detector identifies unreachable unused files and unused exports across barrels, with one-click Markdown report copy and AI review handoff.
+
+### VS Code-Style Explorer, Multi-Tab Inspector & Live Sync
+
+- Recursive nested folder tree with indent guides, genuine language icons, quick filtering, and auto-expanding active paths.
+- Multi-tab windowed Code Inspector tokenized in Rust for instant scrolling on large files.
+- **Real-time live watcher (`notify`)**: Detects saves from VS Code or any editor via OS filesystem events, immediately refreshes open tabs in Code Inspector, updates the Map, and feeds live uncommitted `git diff` changes into AI.
+
+### Hybrid AI Assistant (Free Pool + BYOK)
+
+- Works out of the box with ASTRYX's built-in free rolling-quota pool (**40 prompts / 5h**, **200 prompts / week**) via Google or GitHub sign-in — **or** zero-sign-in **BYOK** for **Google Gemini, OpenAI (ChatGPT), Anthropic (Claude), OpenRouter, and Ollama / any OpenAI-compatible endpoint**.
+- Automatic intent detection, multi-turn read-only tool calling (`search_scanned_files`, `read_scanned_file`, `inspect_architecture`), live pre-commit `git diff` context, citation verification against real scanned lines, and per-project SQLite chat persistence.
 
 ### Direct GitHub Sign-In & Local Import
 
 - Sign in with **GitHub** (or **Google**) to browse and import public or private repositories directly via GitHub's tarball API — pure Rust (`reqwest` + `flate2`), zero `git` CLI dependency.
 - Imported repositories are extracted strictly to your local app data directory and indexed in local SQLite.
 
-### Optional Location-Aware AI Assistant
+---
 
-- Automatically tracks your active file, isolated folder, or highlighted dependency edge from the **Map** tab.
-- Backed by an authenticated Supabase Edge Function cycling across a pool of free-tier Gemini models with automatic cooldowns on transient 429/5xx errors.
-- Every returned citation is validated in Rust against real scanned file paths and line numbers before rendering.
-- Includes a fair rolling usage quota (**40 prompts / 5h**, **200 prompts / week**) with a circular usage indicator and reset countdowns.
+## MCP Server
+
+ASTRYX ships a built-in **Model Context Protocol (MCP)** stdio server (`astryx-desktop mcp`) so external AI coding agents (**Cursor, Claude Code, Codex, Windsurf**) can query your local SQLite dependency graph, symbol call graph, execution path tracer, and unused-code detector directly.
+
+Example MCP client config:
+
+```json
+{
+  "mcpServers": {
+    "astryx": {
+      "command": "astryx",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+Exposed read-only tools: `list_projects`, `get_architecture_graph`, `search_symbols`, `get_file_call_graph`, `trace_execution_paths`, and `get_unused_code`.
 
 ---
 
@@ -146,7 +170,7 @@ flowchart LR
 - **Hardened archive extraction:** GitHub tarball imports validate every entry against path traversal (`..`), absolute paths, symlinks, file count caps, and decompressed byte caps before writing to disk.
 - **Strict Content Security Policy:** Tauri CSP locks network connections strictly to local IPC and the configured HTTPS Supabase origin, with `object-src 'none'` and `frame-ancestors 'none'`.
 - **Canonical path guards:** All file reads and AI read-only tool calls are confined to canonicalized, scanned project roots and never read `.env` or secret files.
-- **No local API keys:** End users authenticate with Google or GitHub via an ephemeral localhost loopback callback (`127.0.0.1`), keeping `GEMINI_API_KEY` isolated in Supabase Edge Function secrets.
+- **OS Keyring for BYOK keys:** Personal API keys are stored in the OS credential store (Linux Secret Service, macOS Keychain, Windows Credential Manager) via `keyring`, never returned over IPC to the frontend, and never sent to ASTRYX servers. The optional Free Pool keeps `GEMINI_API_KEY` isolated in Supabase Edge Function secrets.
 
 ---
 
@@ -206,7 +230,8 @@ Bundles are written to `src-tauri/target/release/bundle/`.
 | `pnpm tauri:dev`                                                                             | Run the desktop app in development mode   |
 | `pnpm tauri:build`                                                                           | Build production desktop bundles          |
 | `pnpm typecheck`                                                                             | Run TypeScript project checks             |
-| `pnpm lint`                                                                                  | Run ESLint                                |
+| `pnpm test`                                                                                  | Run frontend Vitest unit tests            |
+| `pnpm lint`                                                                                  | Run ESLint (`--max-warnings 0`)           |
 | `pnpm format` / `pnpm format:check`                                                          | Format or verify formatting with Prettier |
 | `cargo clippy --manifest-path src-tauri/Cargo.toml --workspace --all-targets -- -D warnings` | Lint all Rust crates                      |
 | `cargo test --manifest-path src-tauri/Cargo.toml --workspace`                                | Run Rust unit and integration tests       |
@@ -223,22 +248,27 @@ Bundles are written to `src-tauri/target/release/bundle/`.
 ├── src/
 │   ├── App.tsx                       Desktop workbench shell
 │   ├── components/
-│   │   └── ui/                       Shared UI primitives (ErrorBoundary, Icons, LanguageIcon)
+│   │   └── ui/                       Shared UI primitives (ErrorBoundary, Icons, LanguageIcon, SelectMenu)
 │   ├── features/
 │   │   ├── projects/                 ProjectsView, ProjectOverviewModal, GitHubImportModal
-│   │   ├── ai/                       AIWorkspace, ChatMessageList, ChatComposer, AISignInCard, AIUsageIndicator
+│   │   ├── ai/                       AIWorkspace, AIProviderModal, ChatMessageList, ChatComposer, AISignInCard, AIUsageIndicator
 │   │   └── map/                      ArchitectureMap, GraphCanvas, ExplorerSidebar, DetailsSidePanel,
-│   │                                 CodeInspector, RefactorImpactPanel, DeadCodePanel, and map hooks
-│   ├── lib/                          Typed Tauri, Supabase, Gemini, and AI quota adapters
-│   └── styles.css                    Tailwind v4 theme tokens and syntax styles
+│   │                                 CodeInspector, CallGraphPanel, RefactorImpactPanel, DeadCodePanel, hooks & tests
+│   ├── lib/                          Typed Tauri, Supabase, Gemini, BYOK provider, and quota adapters
+│   └── styles.css                    Tailwind v4 theme tokens and shared primitives
 ├── src-tauri/
-│   ├── crates/analysis-core/         Multi-language Rust scanner, parser, and cycle detector
-│   ├── migrations/                   Local SQLite schema migrations
+│   ├── crates/analysis-core/         Multi-language Rust scanner, parser, call graph, and cycle detector
+│   ├── migrations/                   Local SQLite schema migrations (0001–0008)
 │   └── src/
-│       ├── gemini/                   Modular AI context, read-only tools, and HTTP client
+│       ├── ai_providers.rs           OS keyring BYOK provider store & URL validation
+│       ├── call_graph.rs             Symbol-level call graph & execution path tracer commands
+│       ├── chat_store.rs             Per-project SQLite AI chat persistence
+│       ├── dead_code.rs              Offline unused-file & unused-export detector
+│       ├── gemini/                   Modular AI context, hosted client, multi-turn BYOK adapters, read-only tools
 │       ├── github.rs                 Hardened pure-Rust GitHub API & tarball extractor
-│       ├── analysis_*.rs             Scan orchestration, cancellation, and SQLite store
 │       ├── highlighter.rs            Windowed syntax highlighter
+│       ├── live_watch.rs             OS-native file watcher (`notify`) & bounded pre-commit `git diff` reader
+│       ├── mcp.rs                    Local stdio MCP server (`astryx-desktop mcp`)
 │       ├── oauth_callback.rs         Ephemeral localhost OAuth callback server
 │       └── path_guard.rs             Canonical path validation
 ├── supabase/
