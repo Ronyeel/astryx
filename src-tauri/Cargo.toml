@@ -4,7 +4,7 @@ members = [".", "crates/analysis-core"]
 
 [package]
 name = "astryx-desktop"
-version = "0.1.2"
+version = "0.1.3"
 description = "Local-first code intelligence desktop application"
 authors = ["Ronyeel"]
 license = "GPL-3.0-only"
