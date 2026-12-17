@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { SelectMenu } from '@/components/ui/SelectMenu';
 import {
   getFileCallGraph,
   searchAnalysisSymbols,
@@ -290,19 +291,20 @@ export function CallGraphPanel({
             <label htmlFor="trace-from-symbol" className="block text-[11px] text-muted-foreground">
               Start symbol
             </label>
-            <select
+            <SelectMenu
               id="trace-from-symbol"
+              ariaLabel="Start symbol"
               value={activeSymbol ?? ''}
-              onChange={(event) => setActiveSymbol(event.target.value || null)}
-              className="select-input h-7 font-mono text-[11px]"
-            >
-              <option value="">Any symbol in {shortFileName(selectedPath)}</option>
-              {callGraph.symbols.map((sym) => (
-                <option key={`${sym.name}:${sym.startLine}`} value={sym.name}>
-                  {sym.name} ({sym.kind})
-                </option>
-              ))}
-            </select>
+              options={[
+                { value: '', label: `Any function in ${shortFileName(selectedPath)}` },
+                ...callGraph.symbols.map((sym) => ({
+                  value: sym.name,
+                  label: sym.name,
+                  detail: sym.kind,
+                })),
+              ]}
+              onChange={(next) => setActiveSymbol(next || null)}
+            />
           </div>
 
           <div className="relative space-y-1">

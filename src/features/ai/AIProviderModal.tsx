@@ -34,6 +34,7 @@ export function AIProviderModal({
   const [kind, setKind] = useState<AiProviderKind>('gemini');
   const [label, setLabel] = useState('');
   const [model, setModel] = useState(presetFor('gemini').defaultModel);
+  const [modelMenuOpen, setModelMenuOpen] = useState(false);
   const [baseUrl, setBaseUrl] = useState('');
   const [apiKey, setApiKey] = useState('');
   const [showKey, setShowKey] = useState(false);
@@ -54,7 +55,6 @@ export function AIProviderModal({
   if (!open) return null;
 
   const preset = presetFor(kind);
-  const datalistId = `ai-model-options-${kind}`;
 
   function resetForm(nextKind: AiProviderKind = kind) {
     const nextPreset = presetFor(nextKind);
@@ -348,7 +348,7 @@ export function AIProviderModal({
                     autoComplete="off"
                   />
                 </div>
-                <div>
+                <div className="relative">
                   <label
                     htmlFor="ai-provider-model"
                     className="block text-[11px] text-muted-foreground"
@@ -357,20 +357,49 @@ export function AIProviderModal({
                   </label>
                   <input
                     id="ai-provider-model"
-                    list={datalistId}
                     type="text"
                     value={model}
-                    onChange={(event) => setModel(event.target.value)}
+                    onFocus={() => setModelMenuOpen(true)}
+                    onBlur={() => window.setTimeout(() => setModelMenuOpen(false), 140)}
+                    onChange={(event) => {
+                      setModel(event.target.value);
+                      setModelMenuOpen(true);
+                    }}
                     placeholder={preset.defaultModel}
                     className="input mt-1 font-mono"
                     autoComplete="off"
                     required
                   />
-                  <datalist id={datalistId}>
-                    {preset.modelSuggestions.map((suggestion) => (
-                      <option key={suggestion} value={suggestion} />
-                    ))}
-                  </datalist>
+                  {modelMenuOpen && preset.modelSuggestions.length > 0 && (
+                    <ul
+                      role="listbox"
+                      aria-label="Suggested models"
+                      className="dropdown-surface absolute left-0 right-0 top-full z-50 mt-1 max-h-44 overflow-y-auto"
+                    >
+                      {preset.modelSuggestions.map((suggestion) => {
+                        const isSelected = model.trim() === suggestion;
+                        return (
+                          <li key={suggestion} role="option" aria-selected={isSelected}>
+                            <button
+                              type="button"
+                              onMouseDown={(event) => {
+                                event.preventDefault();
+                                setModel(suggestion);
+                                setModelMenuOpen(false);
+                              }}
+                              className={`flex w-full items-center rounded-md px-2.5 py-1.5 text-left font-mono text-[11px] transition-colors ${
+                                isSelected
+                                  ? 'bg-accent/12 text-foreground'
+                                  : 'text-foreground/85 hover:bg-white/[0.06] hover:text-foreground'
+                              }`}
+                            >
+                              {suggestion}
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
                 </div>
               </div>
 
